@@ -1466,7 +1466,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 				gen := rt.generation()
 				c.send("start", func() error { return rt.startFrom(gen) })
 			}
-		} else if h, ok := be.(ha); ok && c.wantsWakeAudio(n, phrase, slot) {
+		} else if h, ok := be.(ha); ok && c.wantsWakeAudio(n, phrase, slot) && !knowsSpeechFrom(slot) {
 			conn, want := c.wakeAudioSub()
 			now := c.now()
 			after := max(now.Sub(c.opened), 0)
@@ -1587,6 +1587,13 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		}
 		if !n.chimed.IsZero() {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
+		}
+		if n.woke && !n.confirmed && !n.followUp {
+			if from := afterTheWord(slot, history); from != history {
+				slog.Info("turn: the request starts where the word ended", "slot", slot+1, "history_ms", from.Milliseconds(),
+					"was_ms", history.Milliseconds())
+				history = from
+			}
 		}
 	}
 	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, n.chimed, preAudio)

@@ -42,6 +42,9 @@ const (
 	// KindAddon is a wake word detected by a running add-on over the mic1 stream rather than by
 	// TECHO5's own local TFLite engine.
 	KindAddon Kind = "addon"
+	// KindPryon is Amazon's own engine, the firmware's libpryon.so, on an Echo still running Fire OS
+	// (firmware.go). Its models are model sets the firmware carries, not files that arrive.
+	KindPryon Kind = "pryon"
 )
 
 type Model struct {
@@ -86,6 +89,9 @@ type Model struct {
 	// Tail reports whether Home Assistant wake word audio for this add-on word waits for a short
 	// trailing window after the reported wake end instead of slicing strictly at the end sample.
 	Tail bool
+	// Firmware is whether it is one of the device firmware's own (firmware.go): never cache, never
+	// deleted, and Path is the firmware's model set, outside the model directory.
+	Firmware bool
 }
 
 // manifest is the JSON that ships beside a model, as Home Assistant serves it from
@@ -120,7 +126,7 @@ type manifest struct {
 func Installed(dir string) ([]Model, error) {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return Firmware(), nil
 	}
 	if err != nil {
 		return nil, err
@@ -135,7 +141,7 @@ func Installed(dir string) ([]Model, error) {
 		id := strings.TrimSuffix(e.Name(), ".tflite")
 		out = append(out, load(dir, id))
 	}
-	return out, nil
+	return append(out, Firmware()...), nil
 }
 
 // kindAndHash asks the model which engine runs it, and hashes its bytes in the same read. An

@@ -56,6 +56,7 @@ static int (*p_decoder_delete)(const char *);
 
 typedef struct {
 	char decoder[48];
+	char keyword[24];
 	int32_t type;
 	uint64_t begin, end;
 } pryon_event;
@@ -79,6 +80,7 @@ static void on_result(const char *decoder, pryon_result *r) {
 	if (queued < PRYON_QUEUE) {
 		pryon_event *e = &queue[queued++];
 		snprintf(e->decoder, sizeof e->decoder, "%s", decoder);
+		snprintf(e->keyword, sizeof e->keyword, "%s", r->keyword ? r->keyword : "");
 		e->type = r->type;
 		e->begin = r->begin;
 		e->end = r->end;
@@ -206,6 +208,7 @@ type pryonDecoder struct {
 	at       uint64           // samples pushed: the decoder's clock
 	base     uint64           // the backend's count when it was made, which maps the decoder's clock onto recent
 	align    *wakealign.Model // nil: none for this word
+	keyword  string           // the word's own keyword in its model set ("ALEXA"); others it reports are no wake
 	pending  *pryonWord       // an accept waiting for its alignment
 
 	// A decoder that ended itself (restart): dead while none could be made since, nothing pushed to it then.
@@ -291,7 +294,8 @@ func (b *pryonBackend) load(m wake.Model) error {
 	b.serial++
 	setID := fmt.Sprintf("techo5-ms-%d", b.serial)
 	decID := fmt.Sprintf("techo5-dec-%d", b.serial)
-	d := &pryonDecoder{set: C.CString(setID), dec: C.CString(decID), base: b.total, align: alignerFor(m.ID)}
+	d := &pryonDecoder{set: C.CString(setID), dec: C.CString(decID), base: b.total, align: alignerFor(m.ID),
+		keyword: pryonKeyword(m.Path)}
 	manifest := C.CString(m.Path)
 	defer C.free(unsafe.Pointer(manifest))
 	if rc := C.pryon_open(d.set, d.dec, manifest); rc != 0 {
@@ -374,6 +378,14 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 		}
 		d := b.decs[id]
 		lag := float64(d.at-uint64(e.end)) / 16
+		if kw := C.GoString(&e.keyword[0]); !pryonOwnKeyword(d.keyword, kw) {
+			// The ALEXA set also spots STOP for a moment after the word ("Alexa, stop"): that is the request, not
+			// a second wake. echo-dot-assist hands it to its stop action; here the turn the word opened hears it.
+			if int(e._type) == pryonAccept {
+				slog.Info("Amazon's engine: another keyword of the set, not a wake", "id", id, "keyword", kw)
+			}
+			continue
+		}
 		switch int(e._type) {
 		case pryonAccept:
 			slog.Info("Amazon's engine: accept", "id", id, "word_ms", float64(uint64(e.end)-uint64(e.begin))/16, "reported_after_ms", lag)

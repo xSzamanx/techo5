@@ -9,7 +9,7 @@ import (
 // with TECHO5 Panel on top (the Echo Show 5, checkers) keeps Pryon model sets under
 // /system/local/models/keyword/<locale>/<WORD>/pryon.manifest, and runs them on the firmware's own
 // libpryon.so (feature/detect/pryon_android.go), on the audio Fire OS's own front end has already
-// beamformed and echo cancelled. They are listed beside the downloaded models under ids of their own,
+// beamformed and echo canceled. They are listed beside the downloaded models under ids of their own,
 // are never cache (cache.go), and only a build that can run them lists them (firmwareEngine).
 
 // FirmwareRoot is where Fire OS keeps its keyword model sets. A var, for tests.

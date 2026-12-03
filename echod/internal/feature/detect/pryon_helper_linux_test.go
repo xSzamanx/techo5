@@ -13,7 +13,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
-// TestPryonHelper: a stand-in for tools/pryon_stream reports STOP, then the word, then a near miss. Only the word
+// TestPryonHelper: a stand-in for tools/pryon/pryon_stream reports STOP, then the word, then a near miss. Only the word
 // wakes, once; the near miss is one; what plays reaches the helper's control fd; a helper that ends is started again.
 func TestPryonHelper(t *testing.T) {
 	dir := t.TempDir()

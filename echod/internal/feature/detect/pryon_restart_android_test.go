@@ -40,7 +40,8 @@ func TestPryonDecoderRestart(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:]))
 	}
-	AlignDir = t.TempDir() // no aligner: each accept is reported at once
+	AlignDir = t.TempDir()                                    // no aligner: each accept is reported at once
+	pryonPropsNow = func() pryonProps { return pryonProps{} } // no player here: nothing plays
 
 	be, err := newPryonBackend()
 	if err != nil {

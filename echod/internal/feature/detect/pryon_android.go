@@ -110,19 +110,28 @@ static const char *pryon_init(void) {
 	return NULL;
 }
 
-static int pryon_open(const char *set, const char *decoder, const char *manifest) {
+static int pryon_decoder_new(const char *set, const char *decoder) {
 	pryon_format f;
+	p_format_default(&f);
+	return p_decoder_new(decoder, set, "pryon", f, "{}");
+}
+
+static int pryon_open(const char *set, const char *decoder, const char *manifest) {
 	int rc = p_set_new(set, manifest, "");
 	if (rc) return 100 + rc;
-	p_format_default(&f);
-	rc = p_decoder_new(decoder, set, "pryon", f, "{}");
+	rc = pryon_decoder_new(set, decoder);
 	if (rc) { p_set_delete(set); return 200 + rc; }
 	return 0;
 }
 
-static void pryon_close(const char *set, const char *decoder) {
-	p_decoder_delete(decoder);
+// pryon_close with live 0: the decoder is gone already (it ended itself and none was made since).
+static void pryon_close(const char *set, const char *decoder, int live) {
+	if (live) p_decoder_delete(decoder);
 	p_set_delete(set);
+}
+
+static void pryon_decoder_delete(const char *decoder) {
+	p_decoder_delete(decoder);
 }
 
 static int pryon_push(const char *decoder, uint64_t at, const int16_t *s, uint32_t n) {
@@ -198,6 +207,11 @@ type pryonDecoder struct {
 	base     uint64           // the backend's count when it was made, which maps the decoder's clock onto recent
 	align    *wakealign.Model // nil: none for this word
 	pending  *pryonWord       // an accept waiting for its alignment
+
+	// A decoder that ended itself (restart): dead while none could be made since, nothing pushed to it then.
+	dead          bool
+	retry, said   time.Time // the next try; when a restart was last said
+	unsaid, ended int       // restarts not said since; in all
 }
 
 // pryonWord is an accepted word on its way to being reported.
@@ -298,7 +312,11 @@ func (b *pryonBackend) unloadLocked(id string) {
 	if !ok {
 		return
 	}
-	C.pryon_close(d.set, d.dec)
+	live := C.int(1)
+	if d.dead {
+		live = 0
+	}
+	C.pryon_close(d.set, d.dec, live)
 	delete(b.byDec, C.GoString(d.dec))
 	C.free(unsafe.Pointer(d.set))
 	C.free(unsafe.Pointer(d.dec))
@@ -318,10 +336,12 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 		}
 		b.total += uint64(len(frame))
 		for id, d := range b.decs {
+			if d.dead {
+				b.restart(id, d, 0)
+				continue // a new one starts with the next frame
+			}
 			if rc := C.pryon_push(d.dec, C.uint64_t(d.at), (*C.int16_t)(unsafe.Pointer(&frame[0])), C.uint32_t(len(frame))); rc != 0 {
-				slog.Error("wake word dropped: Amazon's engine refused audio", "id", id, "rc", int(rc))
-				b.unloadLocked(id)
-				b.gone = append(b.gone, id)
+				b.restart(id, d, int(rc))
 				continue
 			}
 			d.at += uint64(len(frame))
@@ -361,6 +381,49 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 	}
 	b.nttFeed()
 	return b.scores, true
+}
+
+// restart makes a decoder that refused audio again, on the model set it had (which stays loaded). libpryon ends a
+// decoder after too many detections in a short time ("Defensively restarting Pryon decoder due to too many detection
+// events in a short period of time. Accept count: 12") and refuses every push after; the restart is the caller's, as
+// stock's wake word service does it ("Restarting ape due to engine failure") and echo-dot-assist since its #243.
+// Taking the word out instead (the engine's drop, then dropped.go's reload) left it out for good when a second burst
+// came within ten minutes: a few "Alexa"s in a row, or a TV saying it, could leave the Echo deaf to its wake word.
+// The refused frame is lost to it; the new decoder, under a fresh id like every load's, counts from the next frame.
+// Tried at most once a second while none can be made, nothing pushed meanwhile; said once each way, and a decoder
+// that ends again within ten seconds of the last restart only every ten seconds with a count.
+func (b *pryonBackend) restart(id string, d *pryonDecoder, rc int) {
+	now := time.Now()
+	if now.Before(d.retry) {
+		return
+	}
+	d.retry = now.Add(time.Second)
+	was := d.dead
+	if !was {
+		C.pryon_decoder_delete(d.dec)
+		d.ended++
+	}
+	delete(b.byDec, C.GoString(d.dec))
+	C.free(unsafe.Pointer(d.dec))
+	b.serial++
+	decID := fmt.Sprintf("techo5-dec-%d", b.serial)
+	d.dec = C.CString(decID)
+	d.at, d.base = 0, b.total
+	d.dead = C.pryon_decoder_new(d.set, d.dec) != 0
+	if !d.dead {
+		b.byDec[decID] = id
+		b.nttApply(id, d)
+	}
+	if d.dead && was || !d.dead && !was && !d.said.IsZero() && now.Sub(d.said) < 10*time.Second {
+		d.unsaid++
+		return
+	}
+	if d.dead {
+		slog.Error("Amazon's engine ended its decoder and could not start it again; trying once a second", "id", id, "rc", rc)
+	} else {
+		slog.Warn("Amazon's engine ended its decoder; started again", "id", id, "rc", rc, "more_since_last_said", d.unsaid, "restarts", d.ended)
+	}
+	d.said, d.unsaid = now, 0
 }
 
 // advance moves an accepted word on: its alignment started once the window is in, its wake reported once the answer

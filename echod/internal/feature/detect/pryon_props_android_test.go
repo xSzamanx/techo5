@@ -16,7 +16,7 @@ import (
 //	TECHO5_PRYON_MANIFEST=/system/local/models/keyword/en-US/ALEXA/pryon.manifest
 //
 // On an Echo running Fire OS, or in a bionic sandbox holding the firmware's /system (under qemu-arm). What the
-// properties do to the engine's decisions is the model's own: see techo5-fireos's tools/pryon_stream.c -p.
+// properties do to the engine's decisions is the model's own: see tools/pryon/pryon_stream.c -p.
 func TestPryonClientProperties(t *testing.T) {
 	manifest := os.Getenv("TECHO5_PRYON_MANIFEST")
 	if manifest == "" {

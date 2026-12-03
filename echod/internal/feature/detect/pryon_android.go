@@ -212,6 +212,9 @@ type pryonDecoder struct {
 	dead          bool
 	retry, said   time.Time // the next try; when a restart was last said
 	unsaid, ended int       // restarts not said since; in all
+
+	props     pryonProps // what plays, as this decoder was last told (pryon_props_android.go)
+	propsSent bool       // told at all since it was made
 }
 
 // pryonWord is an accepted word on its way to being reported.
@@ -237,6 +240,9 @@ type pryonBackend struct {
 	adapts   map[uint64]*adaptState // the household's speaker adaptation, per feature space
 
 	ntt nttState // Amazon's turn taking, logged only (pryon_ntt_android.go)
+
+	props pryonProps // what plays, as last asked (pryon_props_android.go)
+	poll  propsPoll  // when to ask: feed's, outside mu
 }
 
 type adaptState struct {
@@ -297,6 +303,7 @@ func (b *pryonBackend) load(m wake.Model) error {
 	b.decs[m.ID] = d
 	b.byDec[decID] = m.ID
 	b.nttApply(m.ID, d)
+	b.propsTell(m.ID, d)
 	slog.Info("wake word on Amazon's engine", "id", m.ID, "phrase", m.Phrase, "model", m.Path)
 	return nil
 }
@@ -327,8 +334,12 @@ func (b *pryonBackend) unloadLocked(id string) {
 }
 
 func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
+	want, ask := b.poll.due(len(frame)) // the player and the ring asked outside the lock
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if ask {
+		b.propsApply(want)
+	}
 	if len(frame) > 0 {
 		b.recent = append(b.recent, frame...)
 		if over := len(b.recent) - pryonRecent; over > 0 {
@@ -413,6 +424,8 @@ func (b *pryonBackend) restart(id string, d *pryonDecoder, rc int) {
 	if !d.dead {
 		b.byDec[decID] = id
 		b.nttApply(id, d)
+		d.propsSent = false
+		b.propsTell(id, d)
 	}
 	if d.dead && was || !d.dead && !was && !d.said.IsZero() && now.Sub(d.said) < 10*time.Second {
 		d.unsaid++

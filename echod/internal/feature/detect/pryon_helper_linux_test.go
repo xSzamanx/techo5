@@ -123,3 +123,102 @@ func TestPryonHelperReal(t *testing.T) {
 		t.Fatalf("%d wakes, want 1", wakes)
 	}
 }
+
+// TestPryonHelperStopAfterWake: "Alexa, stop" (the word, then the set's STOP a quarter second after it) wakes once,
+// and the STOP is handed on only while something sounds; a STOP long after the word is neither.
+func TestPryonHelperStopAfterWake(t *testing.T) {
+	script := `cat > /dev/null & cat <&3 > /dev/null & echo READY; sleep 0.3
+echo "KW ALEXA 2 300 8000"; echo "KW STOP 2 12000 18000"; echo "KW STOP 2 90000 96000"; sleep 30`
+	was, wasNow, wasStop := pryonHelperCmd, pryonPropsNow, pryonStop
+	defer func() { pryonHelperCmd, pryonPropsNow, pryonStop = was, wasNow, wasStop }()
+	pryonHelperCmd = func(string) *exec.Cmd {
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		return cmd
+	}
+	stops := make(chan struct{}, 4)
+	pryonStop = func() { stops <- struct{}{} }
+	for _, c := range []struct {
+		name  string
+		props pryonProps
+		want  int
+	}{{"over music", pryonProps{music: true}, 1}, {"over a ring", pryonProps{alarm: true}, 1}, {"nothing sounding", pryonProps{}, 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			pryonPropsNow = func() pryonProps { return c.props }
+			be, _ := newPryonBackend()
+			b := be.(*pryonBackend)
+			defer b.close()
+			if err := b.load(wake.Model{ID: "amazon_alexa", Phrase: "Alexa (Amazon)", Path: "/r/system/local/models/keyword/en-US/ALEXA/pryon.manifest"}); err != nil {
+				t.Fatal(err)
+			}
+			frame, wakes := make([]int16, 320), 0
+			for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				if s, _ := b.feed(frame); s["amazon_alexa"] == 1 {
+					wakes++
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+			if got := len(stops); wakes != 1 || got != c.want {
+				t.Fatalf("%d wakes and %d stops, want 1 and %d", wakes, got, c.want)
+			}
+			for len(stops) > 0 {
+				<-stops
+			}
+		})
+	}
+}
+
+// TestPryonHelperStopReal: the real helper and libpryon on "Alexa ... stop." said TECHO5_PRYON_STOP_TIMES times
+// (TECHO5_PRYON_STOP_WAV), with music playing: one wake and one stop each. Runs only where given, as
+// TestPryonHelperReal.
+func TestPryonHelperStopReal(t *testing.T) {
+	wav := os.Getenv("TECHO5_PRYON_STOP_WAV")
+	if wav == "" || os.Getenv("TECHO5_PRYON_ROOT") == "" {
+		t.Skip("TECHO5_PRYON_ROOT and TECHO5_PRYON_STOP_WAV not given")
+	}
+	times := 1
+	if s := os.Getenv("TECHO5_PRYON_STOP_TIMES"); s != "" {
+		times = int(s[0] - '0')
+	}
+	raw, err := os.ReadFile(wav)
+	if err != nil || len(raw) < 44 {
+		t.Fatal("no recording", err)
+	}
+	pcm := raw[44:]
+	samples := make([]int16, len(pcm)/2)
+	for i := range samples {
+		samples[i] = int16(uint16(pcm[2*i]) | uint16(pcm[2*i+1])<<8)
+	}
+	was, wasStop := pryonPropsNow, pryonStop
+	defer func() { pryonPropsNow, pryonStop = was, wasStop }()
+	pryonPropsNow = func() pryonProps { return pryonProps{music: true} }
+	stops := make(chan struct{}, 16)
+	pryonStop = func() { stops <- struct{}{} }
+	be, _ := newPryonBackend()
+	b := be.(*pryonBackend)
+	defer b.close()
+	manifest := filepath.Join(wake.PryonRoot(), "system/local/models/keyword/en-US/ALEXA/pryon.manifest")
+	if err := b.load(wake.Model{ID: "amazon_alexa", Phrase: "Alexa (Amazon)", Path: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	wakes := 0
+	start := time.Now()
+	for at := 0; at+320 <= len(samples)+2*pryonRate; at += 320 {
+		if d := time.Until(start.Add(time.Duration(at) * time.Second / pryonRate)); d > 0 {
+			time.Sleep(d)
+		}
+		in := make([]int16, 320)
+		if at+320 <= len(samples) {
+			in = samples[at : at+320]
+		}
+		if s, _ := b.feed(in); s["amazon_alexa"] == 1 {
+			wakes++
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	t.Logf("%d wakes and %d stops for %d \"Alexa, stop\"", wakes, len(stops), times)
+	if wakes != times || len(stops) != times {
+		t.Fatalf("%d wakes and %d stops, want %d each", wakes, len(stops), times)
+	}
+}

@@ -312,6 +312,16 @@ func newDetect() *Detect {
 		}
 	}
 
+	// "<Amazon's wake word>, stop" over something sounding (pryon_stopafter.go): the stop word's own way during a call,
+	// a talk through a camera or takes being recorded; otherwise the turn the word opened ends and what sounds stops.
+	pryonStop = func() {
+		if phone.Get().Busy() || talkback.Get().Busy() || takes.Get().Holding() {
+			e.OnDetect(StopSlot)
+			return
+		}
+		voice.Get().StopAfterWake()
+	}
+
 	// A wake the device was not sure of, asked about when confirming is on: only the first wake word,
 	// whose pipeline is the one a run with no phrase reaches (voice's openWatch), never the stop word,
 	// and never while the microphones are somebody else's.

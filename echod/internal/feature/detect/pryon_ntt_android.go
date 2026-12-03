@@ -152,8 +152,8 @@ import (
 )
 
 const (
-	nttFile  = "pryon-ntt"   // in the state folder: the mode, 0..4; none or 0 off
-	nttDir   = "ntt"         // in the state folder: each result's details, the newest nttKeep
+	nttFile  = "pryon-ntt" // in the state folder: the mode, 0..4; none or 0 off
+	nttDir   = "ntt"       // in the state folder: each result's details, the newest nttKeep
 	nttKeep  = 300
 	nttLook  = 2 * pryonRate // how often (in audio) the file is looked at
 	nttMaxOn = 4
@@ -183,14 +183,14 @@ const nttQueue = 8 // the C queue's length (NTT_QUEUE)
 
 // nttEvent is one result, taken off the audio path to be logged and kept.
 type nttEvent struct {
-	id                           string
-	at                           time.Time
-	eos                          bool
-	typ, mode                    int
+	id                              string
+	at                              time.Time
+	eos                             bool
+	typ, mode                       int
 	beganAgo, detectedAgo, endedAgo int64 // ms of audio before it was taken
 	speechMs                        int64
-	metaSize, metaLen            int
-	meta, raw                    []byte
+	metaSize, metaLen               int
+	meta, raw                       []byte
 }
 
 // nttApply gives a new decoder the mode the others have.
@@ -285,6 +285,9 @@ func (b *pryonBackend) nttLook() {
 		})
 	}
 	for id, d := range b.decs {
+		if d.dead {
+			continue // given the mode when it is made again (nttApply)
+		}
 		if rc := C.ntt_mode(d.dec, C.int(want)); rc != 0 {
 			slog.Warn("Amazon's engine: turn taking refused", "id", id, "mode", nttModeName(want), "rc", int(rc))
 		}

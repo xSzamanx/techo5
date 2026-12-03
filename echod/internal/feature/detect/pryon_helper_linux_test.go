@@ -22,7 +22,7 @@ echo "KW STOP 2 100 200"; echo "KW ALEXA 2 300 8000"; sleep 0.2; echo "KW ALEXA 
 	was, wasNow, wasAgain := pryonHelperCmd, pryonPropsNow, pryonHelperAgain
 	defer func() { pryonHelperCmd, pryonPropsNow, pryonHelperAgain = was, wasNow, wasAgain }()
 	hold := "30"
-	pryonHelperCmd = func(manifest string) *exec.Cmd {
+	pryonHelperCmd = func(manifest string, _ []string) *exec.Cmd {
 		cmd := exec.Command("/bin/sh", "-c", script)
 		cmd.Env = []string{"CTL=" + filepath.Join(dir, "ctl"), "HOLD=" + hold, "PATH=/usr/bin:/bin"}
 		return cmd
@@ -131,7 +131,7 @@ func TestPryonHelperStopAfterWake(t *testing.T) {
 echo "KW ALEXA 2 300 8000"; echo "KW STOP 2 12000 18000"; echo "KW STOP 2 90000 96000"; sleep 30`
 	was, wasNow, wasStop := pryonHelperCmd, pryonPropsNow, pryonStop
 	defer func() { pryonHelperCmd, pryonPropsNow, pryonStop = was, wasNow, wasStop }()
-	pryonHelperCmd = func(string) *exec.Cmd {
+	pryonHelperCmd = func(string, []string) *exec.Cmd {
 		cmd := exec.Command("/bin/sh", "-c", script)
 		cmd.Env = []string{"PATH=/usr/bin:/bin"}
 		return cmd
@@ -220,5 +220,63 @@ func TestPryonHelperStopReal(t *testing.T) {
 	t.Logf("%d wakes and %d stops for %d \"Alexa, stop\"", wakes, len(stops), times)
 	if wakes != times || len(stops) != times {
 		t.Fatalf("%d wakes and %d stops, want %d each", wakes, len(stops), times)
+	}
+}
+
+// TestPryonHelperAligned: with an aligner, an accept is held until the helper says where its request starts, and the
+// wake is reported with that start; with no answer it is reported 1.5 s past Amazon's end with the fallback; "Alexa,
+// stop" over music while it is held opens no turn.
+func TestPryonHelperAligned(t *testing.T) {
+	was, wasNow, wasStop, wasAlign := pryonHelperCmd, pryonPropsNow, pryonStop, pryonAlignArgs
+	defer func() { pryonHelperCmd, pryonPropsNow, pryonStop, pryonAlignArgs = was, wasNow, wasStop, wasAlign }()
+	pryonAlignArgs = func(string) []string { return []string{"-a", "/wakealign/alexa-en-US.wa"} }
+	stops := make(chan struct{}, 4)
+	pryonStop = func() { stops <- struct{}{} }
+	pryonPropsNow = func() pryonProps { return pryonProps{music: true} }
+	for _, c := range []struct {
+		name, lines      string
+		wakes            int
+		earliest, latest time.Duration // when the wake may come
+		start            int64         // the request's start on the helper's count, as reported
+	}{
+		{"aligned", `echo "KW ALEXA 2 300 8000"; sleep 0.5; echo "AL 8000 10400 1 140"`, 1, 850 * time.Millisecond, 1500 * time.Millisecond, 10400},
+		{"no answer", `echo "KW ALEXA 2 300 8000"`, 1, 1700 * time.Millisecond, 2600 * time.Millisecond, 8000 - pryonFallback},
+		{"stop takes it", `echo "KW ALEXA 2 300 8000"; echo "KW STOP 2 12000 18000"; sleep 0.5; echo "AL 8000 10400 1 140"`, 0, 0, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			script := `cat > /dev/null & cat <&3 > /dev/null & echo READY; sleep 0.4; ` + c.lines + `; sleep 30`
+			pryonHelperCmd = func(string, []string) *exec.Cmd {
+				cmd := exec.Command("/bin/sh", "-c", script)
+				cmd.Env = []string{"PATH=/usr/bin:/bin"}
+				return cmd
+			}
+			be, _ := newPryonBackend()
+			b := be.(*pryonBackend)
+			defer b.close()
+			if err := b.load(wake.Model{ID: "amazon_alexa", Phrase: "Alexa (Amazon)", Path: "/r/system/local/models/keyword/en-US/ALEXA/pryon.manifest"}); err != nil {
+				t.Fatal(err)
+			}
+			frame, wakes, began := make([]int16, 320), 0, time.Now()
+			for end := began.Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				s, _ := b.feed(frame)
+				if s["amazon_alexa"] != 1 {
+					continue
+				}
+				wakes++
+				if at := time.Since(began); at < c.earliest || at > c.latest {
+					t.Errorf("woke after %v, want between %v and %v", at, c.earliest, c.latest)
+				}
+				want := time.Now().Add(-time.Duration(int64(b.total)-c.start) * time.Second / pryonRate)
+				if got, ok := takeSpeechFrom("amazon_alexa"); !ok || got.Sub(want).Abs() > 50*time.Millisecond {
+					t.Errorf("request starts %v off the reported start", got.Sub(want))
+				}
+			}
+			if wakes != c.wakes {
+				t.Fatalf("%d wakes, want %d", wakes, c.wakes)
+			}
+			for len(stops) > 0 {
+				<-stops
+			}
+		})
 	}
 }

@@ -1,4 +1,4 @@
-//go:build !(android && arm && cgo)
+//go:build !((android && arm && cgo) || (linux && !android))
 
 package detect
 

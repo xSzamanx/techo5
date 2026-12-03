@@ -66,6 +66,9 @@ var pryonHelperCmd = func(manifest string) *exec.Cmd {
 // pryonProps is what the Echo plays, as the engine's client properties name it.
 type pryonProps struct{ music, speech, alarm bool }
 
+// sounding is whether anything the room hears plays: music, a reply, a ring.
+func (p pryonProps) sounding() bool { return p.music || p.speech || p.alarm }
+
 // pryonPropsNow is what plays now. A var, for tests, which have no player.
 var pryonPropsNow = func() pryonProps {
 	p := media.Get()
@@ -99,6 +102,7 @@ type pryonHelper struct {
 	ctl                   *os.File
 	frames                chan []int16
 	base                  uint64 // the backend's count when the helper started: its sample 0
+	ownEnd                uint64 // where the word's own last accept ended, on the helper's count (pryon_stopafter.go)
 	dropped               atomic.Uint64
 	ended                 atomic.Bool
 	started               time.Time
@@ -165,6 +169,7 @@ func (b *pryonBackend) start(h *pryonHelper) error {
 	}
 	r.Close()
 	h.cmd, h.ctl, h.frames, h.base, h.started = cmd, w, make(chan []int16, pryonHelperQueue), b.total, time.Now()
+	h.ownEnd = 0
 	h.ended.Store(false)
 	h.dropped.Store(0)
 	h.tell(b.props)
@@ -299,7 +304,11 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 		for _, e := range evs {
 			if !pryonOwnKeyword(h.keyword, e.kw) {
 				if e.kind == pryonAccept {
-					slog.Info("Amazon's engine: another keyword of the set, not a wake", "id", id, "keyword", e.kw)
+					if pryonIsStopAfter(e.kw, e.begin, h.ownEnd) {
+						pryonStopNow(id, b.props.sounding()) // "Alexa, stop" over something sounding
+					} else {
+						slog.Info("Amazon's engine: another keyword of the set, not a wake", "id", id, "keyword", e.kw)
+					}
 				}
 				continue
 			}
@@ -307,6 +316,7 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 			lag := float64(int64(b.total)-int64(end)) / 16
 			switch e.kind {
 			case pryonAccept:
+				h.ownEnd = e.end
 				slog.Info("Amazon's engine: accept", "id", id, "word_ms", float64(e.end-e.begin)/16, "reported_after_ms", lag)
 				at := int64(end) - pryonFallback
 				ago := time.Duration(int64(b.total)-at) * time.Second / pryonRate

@@ -13,7 +13,7 @@ import (
 
 // TestPryonStopIsNoWake: the firmware's en-US ALEXA set reports STOP as an accept for a moment after its word, so
 // "Alexa, stop" came to the backend as two accepts and the second was taken for another wake. Only the word's own
-// keyword wakes now. It needs an Echo's firmware and a recording of "Alexa, stop" said once or more, so it runs
+// keyword wakes now, and with music playing each STOP stops it (pryon_stopafter.go). It needs an Echo's firmware and a recording of "Alexa, stop" said once or more, so it runs
 // only where they are given:
 //
 //	TECHO5_PRYON_MANIFEST=/system/local/models/keyword/en-US/ALEXA/pryon.manifest
@@ -46,7 +46,11 @@ func TestPryonStopIsNoWake(t *testing.T) {
 		samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:]))
 	}
 	AlignDir = t.TempDir() // no aligner: each accept is reported at once
-	pryonPropsNow = func() pryonProps { return pryonProps{} }
+	pryonPropsNow = func() pryonProps { return pryonProps{music: true} }
+	stops := make(chan struct{}, 16)
+	wasStop := pryonStop
+	defer func() { pryonStop = wasStop }()
+	pryonStop = func() { stops <- struct{}{} }
 
 	be, err := newPryonBackend()
 	if err != nil {
@@ -72,7 +76,11 @@ func TestPryonStopIsNoWake(t *testing.T) {
 			wakes++
 		}
 	}
-	t.Logf("%d wakes for %d \"Alexa, stop\"", wakes, times)
+	time.Sleep(100 * time.Millisecond)
+	t.Logf("%d wakes and %d stops for %d \"Alexa, stop\"", wakes, len(stops), times)
+	if len(stops) != times {
+		t.Errorf("%d stops over music, want %d", len(stops), times)
+	}
 	if wakes != times {
 		t.Errorf("%d wakes, want %d: STOP taken for the wake word?", wakes, times)
 	}

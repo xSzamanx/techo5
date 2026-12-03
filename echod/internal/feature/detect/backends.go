@@ -53,6 +53,7 @@ func newBackend(k wake.Kind) (backend, error) {
 		}
 		return &owwBackend{front: front, scores: map[string]float64{}}, nil
 	}
+	slog.Info("wake words on microWakeWord", "front_end", map[bool]string{true: "exact", false: "approximate"}[ExactFrontEnd])
 	return newMicroBackend(ExactFrontEnd), nil
 }
 

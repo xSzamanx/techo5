@@ -1,4 +1,4 @@
-//go:build !dot || !cannoli
+//go:build !panel && (!dot || !cannoli)
 
 package detect
 

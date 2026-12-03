@@ -210,6 +210,7 @@ type pryonDecoder struct {
 	align    *wakealign.Model // nil: none for this word
 	keyword  string           // the word's own keyword in its model set ("ALEXA"); others it reports are no wake
 	pending  *pryonWord       // an accept waiting for its alignment
+	ownEnd   uint64           // where the word's own last accept ended, on the decoder's clock (pryon_stopafter.go)
 
 	// A decoder that ended itself (restart): dead while none could be made since, nothing pushed to it then.
 	dead          bool
@@ -380,14 +381,23 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 		lag := float64(d.at-uint64(e.end)) / 16
 		if kw := C.GoString(&e.keyword[0]); !pryonOwnKeyword(d.keyword, kw) {
 			// The ALEXA set also spots STOP for a moment after the word ("Alexa, stop"): that is the request, not
-			// a second wake. echo-dot-assist hands it to its stop action; here the turn the word opened hears it.
+			// a second wake. Over something sounding it stops that at once (pryon_stopafter.go), and a wake still
+			// waiting for its alignment opens no turn; otherwise the turn the word opened hears it.
 			if int(e._type) == pryonAccept {
-				slog.Info("Amazon's engine: another keyword of the set, not a wake", "id", id, "keyword", kw)
+				if pryonIsStopAfter(kw, uint64(e.begin), d.ownEnd) {
+					if pryonStopNow(id, b.props.sounding()) && d.pending != nil {
+						d.pending = nil
+						slog.Info("Amazon's engine: \"stop\" before the wake was reported: no turn", "id", id)
+					}
+				} else {
+					slog.Info("Amazon's engine: another keyword of the set, not a wake", "id", id, "keyword", kw)
+				}
 			}
 			continue
 		}
 		switch int(e._type) {
 		case pryonAccept:
+			d.ownEnd = uint64(e.end)
 			slog.Info("Amazon's engine: accept", "id", id, "word_ms", float64(uint64(e.end)-uint64(e.begin))/16, "reported_after_ms", lag)
 			if d.pending == nil {
 				d.pending = &pryonWord{end: d.base + uint64(e.end)}
@@ -431,7 +441,7 @@ func (b *pryonBackend) restart(id string, d *pryonDecoder, rc int) {
 	b.serial++
 	decID := fmt.Sprintf("techo5-dec-%d", b.serial)
 	d.dec = C.CString(decID)
-	d.at, d.base = 0, b.total
+	d.at, d.base, d.ownEnd = 0, b.total, 0
 	d.dead = C.pryon_decoder_new(d.set, d.dec) != 0
 	if !d.dead {
 		b.byDec[decID] = id

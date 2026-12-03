@@ -498,7 +498,7 @@ func (b *pryonBackend) advance(id string, d *pryonDecoder) {
 }
 
 // align runs one alignment off the audio path (main.c align_thread): through the household's adaptation where it has a
-// transform, plainly where that finds nothing near Amazon's end; what it settled on is learnt from.
+// transform, plainly where that finds nothing near Amazon's end; what it settled on is learned from.
 func (b *pryonBackend) align(m *wakealign.Model, ad *adaptState, win []int16, from, end uint64, done chan<- int64) {
 	defer b.aligning.Store(false)
 	began := time.Now()

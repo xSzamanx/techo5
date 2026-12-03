@@ -89,11 +89,11 @@ func (a *Adapt) Free() {
 	}
 }
 
-// Have is whether it holds a transform to align through; Requests how many requests it learnt from.
+// Have is whether it holds a transform to align through; Requests how many requests it learned from.
 func (a *Adapt) Have() bool    { return a.p.have != 0 }
 func (a *Adapt) Requests() int { return int(a.p.requests) }
 
-// Estimate makes the transform from what it learnt; true when it did.
+// Estimate makes the transform from what it learned; true when it did.
 func (a *Adapt) Estimate() bool { return C.wakealign_estimate(a.p) == 1 }
 
 // Load reads what was saved for its space; an error for a missing file, another space or a damaged one.

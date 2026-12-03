@@ -13,7 +13,7 @@ import (
 
 // TestPryonAlignedReplay: Amazon's engine and the wake word aligner as on an Echo running Fire OS, on a recording of
 // Amazon's processed stream fed at the pace audio comes; each wake's aligned start is logged ("the word aligned"), to
-// be held against the same recording through TECHO5 Linux's helper (tools/pryon_stream -a). Runs only where given:
+// be held against the same recording through TECHO5 Linux's helper (tools/pryon/pryon_stream -a). Runs only where given:
 //
 //	TECHO5_PRYON_MANIFEST   the model set
 //	TECHO5_PRYON_ALIGN_WAV  16 kHz mono 16-bit

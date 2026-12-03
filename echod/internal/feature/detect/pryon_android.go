@@ -73,6 +73,8 @@ static void on_log(int level, const char *tag, const char *msg) {
 
 static void on_result(const char *decoder, pryon_result *r) {
 	if (!decoder || !r) return;
+	// turn taking's own word (pryon_ntt_android.go) is never a wake
+	if (r->keyword && !strcmp(r->keyword, "_WAKEWORDFREE_")) return;
 	pthread_mutex_lock(&queue_mu);
 	if (queued < PRYON_QUEUE) {
 		pryon_event *e = &queue[queued++];
@@ -219,6 +221,8 @@ type pryonBackend struct {
 
 	aligning atomic.Bool            // one alignment at a time, learning included, as on the Echo (main.c align_busy)
 	adapts   map[uint64]*adaptState // the household's speaker adaptation, per feature space
+
+	ntt nttState // Amazon's turn taking, logged only (pryon_ntt_android.go)
 }
 
 type adaptState struct {
@@ -278,6 +282,7 @@ func (b *pryonBackend) load(m wake.Model) error {
 	}
 	b.decs[m.ID] = d
 	b.byDec[decID] = m.ID
+	b.nttApply(m.ID, d)
 	slog.Info("wake word on Amazon's engine", "id", m.ID, "phrase", m.Phrase, "model", m.Path)
 	return nil
 }
@@ -354,6 +359,7 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 			b.advance(id, d)
 		}
 	}
+	b.nttFeed()
 	return b.scores, true
 }
 

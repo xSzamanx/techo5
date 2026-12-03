@@ -144,16 +144,45 @@ import "C"
 import (
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wakealign"
 )
 
 const (
 	pryonNearMiss = 0
 	pryonAccept   = 2
 )
+
+// Where the request after an accepted word starts (echo-dot-assist's way, main.c word_tail_end): Amazon's end is
+// where the engine was sure, not where the word ends, and starting there cuts the command's first sound or leaves the
+// word's tail in about half the time. So an accept is held until half a second past that end is in, the word is
+// aligned in the window around it (lib/wakealign) off the audio path, and the wake is reported with where the request
+// starts (setSpeechFrom): the aligned end, or the middle of a pause after it. Without an aligner, or with no answer
+// near Amazon's end, or none within a second past the window, the request starts pryonFallback before Amazon's end, as
+// a turn always reached back: the word's tail rather than the command's first word.
+const (
+	pryonRate      = 16000
+	pryonRecent    = 3 * pryonRate               // what is kept of what was fed: the window and the wait
+	pryonEarliest  = 4 * pryonRate / 10          // an aligned end may be up to 0.4 s before Amazon's (main.c align_near)
+	pryonLate      = wakealign.After + pryonRate // the answer is waited for until 1 s past the window
+	pryonFallback  = pryonRate / 10              // 100 ms before Amazon's end without an aligned one
+	adaptSaveEvery = 10 * time.Minute
+)
+
+// AlignDir is where the aligners are: hassmic's install on an Echo running Fire OS. A var, for tests.
+var AlignDir = "/system/hassmic"
+
+// alignLocale is the spoken language's model: hassmic's choice on this household's Show (en-US, the word's own).
+var alignLocale = "en-US"
 
 var (
 	pryonOnce sync.Once
@@ -163,7 +192,17 @@ var (
 // pryonDecoder is one wake word's model set and decoder in the library, under ids of its own.
 type pryonDecoder struct {
 	set, dec *C.char
-	at       uint64 // samples pushed: the decoder's clock
+	at       uint64           // samples pushed: the decoder's clock
+	base     uint64           // the backend's count when it was made, which maps the decoder's clock onto recent
+	align    *wakealign.Model // nil: none for this word
+	pending  *pryonWord       // an accept waiting for its alignment
+}
+
+// pryonWord is an accepted word on its way to being reported.
+type pryonWord struct {
+	end     uint64 // Amazon's end, on the backend's count
+	started bool
+	done    chan int64 // the aligned start on the backend's count, -1 none
 }
 
 type pryonBackend struct {
@@ -174,6 +213,18 @@ type pryonBackend struct {
 	gone   []string
 	events [32]C.pryon_event
 	serial int
+
+	recent []int16 // the last pryonRecent samples fed; total how many in all
+	total  uint64
+
+	aligning atomic.Bool            // one alignment at a time, learning included, as on the Echo (main.c align_busy)
+	adapts   map[uint64]*adaptState // the household's speaker adaptation, per feature space
+}
+
+type adaptState struct {
+	a     *wakealign.Adapt
+	saved time.Time
+	at    int // requests when last saved
 }
 
 func newPryonBackend() (backend, error) {
@@ -185,7 +236,24 @@ func newPryonBackend() (backend, error) {
 	if pryonErr != nil {
 		return nil, pryonErr
 	}
-	return &pryonBackend{decs: map[string]*pryonDecoder{}, byDec: map[string]string{}, scores: map[string]float64{}}, nil
+	return &pryonBackend{decs: map[string]*pryonDecoder{}, byDec: map[string]string{}, scores: map[string]float64{},
+		adapts: map[uint64]*adaptState{}}, nil
+}
+
+// alignerFor is the aligner of a firmware word ("amazon_alexa" -> alexa-en-US.wa), nil where there is none.
+func alignerFor(id string) *wakealign.Model {
+	word := strings.TrimPrefix(id, "amazon_")
+	path := filepath.Join(AlignDir, word+"-"+alignLocale+".wa")
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	m, err := wakealign.Load(path)
+	if err != nil {
+		slog.Warn("wake word aligner not loaded", "id", id, "err", err)
+		return nil
+	}
+	slog.Info("wake word aligned", "id", id, "by", path)
+	return m
 }
 
 func (b *pryonBackend) load(m wake.Model) error {
@@ -199,12 +267,13 @@ func (b *pryonBackend) load(m wake.Model) error {
 	b.serial++
 	setID := fmt.Sprintf("techo5-ms-%d", b.serial)
 	decID := fmt.Sprintf("techo5-dec-%d", b.serial)
-	d := &pryonDecoder{set: C.CString(setID), dec: C.CString(decID)}
+	d := &pryonDecoder{set: C.CString(setID), dec: C.CString(decID), base: b.total, align: alignerFor(m.ID)}
 	manifest := C.CString(m.Path)
 	defer C.free(unsafe.Pointer(manifest))
 	if rc := C.pryon_open(d.set, d.dec, manifest); rc != 0 {
 		C.free(unsafe.Pointer(d.set))
 		C.free(unsafe.Pointer(d.dec))
+		d.align.Close()
 		return fmt.Errorf("wake: Amazon's engine refused %s (%d)", m.Path, int(rc))
 	}
 	b.decs[m.ID] = d
@@ -228,6 +297,8 @@ func (b *pryonBackend) unloadLocked(id string) {
 	delete(b.byDec, C.GoString(d.dec))
 	C.free(unsafe.Pointer(d.set))
 	C.free(unsafe.Pointer(d.dec))
+	// d.align is not freed: an alignment's learning may still read it after the wake was reported, and a word is
+	// only unloaded when another is chosen (about 200 KB each).
 	delete(b.decs, id)
 	delete(b.scores, id)
 }
@@ -236,6 +307,11 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(frame) > 0 {
+		b.recent = append(b.recent, frame...)
+		if over := len(b.recent) - pryonRecent; over > 0 {
+			b.recent = append(b.recent[:0], b.recent[over:]...)
+		}
+		b.total += uint64(len(frame))
 		for id, d := range b.decs {
 			if rc := C.pryon_push(d.dec, C.uint64_t(d.at), (*C.int16_t)(unsafe.Pointer(&frame[0])), C.uint32_t(len(frame))); rc != 0 {
 				slog.Error("wake word dropped: Amazon's engine refused audio", "id", id, "rc", int(rc))
@@ -264,14 +340,148 @@ func (b *pryonBackend) feed(frame []int16) (map[string]float64, bool) {
 		lag := float64(d.at-uint64(e.end)) / 16
 		switch int(e._type) {
 		case pryonAccept:
-			b.scores[id] = 1
 			slog.Info("Amazon's engine: accept", "id", id, "word_ms", float64(uint64(e.end)-uint64(e.begin))/16, "reported_after_ms", lag)
+			if d.pending == nil {
+				d.pending = &pryonWord{end: d.base + uint64(e.end)}
+			}
 		case pryonNearMiss:
 			b.scores[id] = max(b.scores[id], NearMiss)
 			slog.Info("Amazon's engine: near miss", "id", id, "reported_after_ms", lag)
 		}
 	}
+	for id, d := range b.decs {
+		if d.pending != nil {
+			b.advance(id, d)
+		}
+	}
 	return b.scores, true
+}
+
+// advance moves an accepted word on: its alignment started once the window is in, its wake reported once the answer
+// is (or the wait is over), with where the request starts.
+func (b *pryonBackend) advance(id string, d *pryonDecoder) {
+	w := d.pending
+	if d.align == nil {
+		b.report(id, d, -1, "no aligner for this word")
+		return
+	}
+	if !w.started {
+		if b.total < w.end+wakealign.After {
+			return // the window fills
+		}
+		if b.aligning.Load() {
+			b.report(id, d, -1, "an alignment was already running")
+			return
+		}
+		first := b.total - uint64(len(b.recent))
+		from := max(first, w.end-min(w.end, wakealign.Before))
+		win := append([]int16(nil), b.recent[from-first:w.end+wakealign.After-first]...)
+		ad := b.adaptFor(d.align.Space())
+		w.started, w.done = true, make(chan int64, 1)
+		b.aligning.Store(true)
+		model := d.align
+		go b.align(model, ad, win, from, w.end, w.done)
+		return
+	}
+	select {
+	case at := <-w.done:
+		b.report(id, d, at, "")
+	default:
+		if b.total >= w.end+pryonLate {
+			b.report(id, d, -1, "the aligner took over a second")
+		}
+	}
+}
+
+// align runs one alignment off the audio path (main.c align_thread): through the household's adaptation where it has a
+// transform, plainly where that finds nothing near Amazon's end; what it settled on is learnt from.
+func (b *pryonBackend) align(m *wakealign.Model, ad *adaptState, win []int16, from, end uint64, done chan<- int64) {
+	defer b.aligning.Store(false)
+	began := time.Now()
+	near := func(e int) bool {
+		at := int64(from) + int64(e)
+		return e >= 0 && at >= int64(end)-pryonEarliest && at <= int64(end)+wakealign.After
+	}
+	e, adapted := -1, false
+	if ad != nil && ad.a.Have() {
+		e = m.End(win, ad.a, nil)
+		adapted = near(e)
+	}
+	if !adapted {
+		e = m.End(win, nil, nil)
+	}
+	at := int64(-1)
+	if near(e) {
+		at = int64(from) + int64(e)
+	}
+	slog.Info("Amazon's engine: the word aligned", "end_from_amazons_ms", func() any {
+		if at < 0 {
+			return "none near"
+		}
+		return (at - int64(end)) * 1000 / pryonRate
+	}(), "adapted", adapted, "took_ms", time.Since(began).Milliseconds())
+	done <- at
+	if ad != nil && at >= 0 {
+		var use *wakealign.Adapt
+		if adapted {
+			use = ad.a
+		}
+		m.End(win, use, ad.a)
+		had := ad.a.Have()
+		ad.a.Estimate()
+		if ad.a.Have() && !had {
+			slog.Info("wake word aligner: speaker adaptation in use", "requests", ad.a.Requests())
+		}
+		if time.Since(ad.saved) > adaptSaveEvery || ad.a.Requests() == wakealign.AdaptMin {
+			b.saveAdapt(m.Space(), ad)
+		}
+	}
+}
+
+// report says the wake (a score of 1) with where its request starts: at, on the backend's count, or without one
+// pryonFallback before Amazon's end.
+func (b *pryonBackend) report(id string, d *pryonDecoder, at int64, why string) {
+	w := d.pending
+	d.pending = nil
+	if at < 0 {
+		at = int64(w.end) - pryonFallback
+		slog.Info("Amazon's engine: the request starts just before Amazon's end", "id", id, "why", why)
+	}
+	ago := time.Duration(int64(b.total)-at) * time.Second / pryonRate
+	setSpeechFrom(id, time.Now().Add(-ago))
+	b.scores[id] = 1
+}
+
+// adaptFor is the household's adaptation for space, read from the state folder the first time.
+func (b *pryonBackend) adaptFor(space uint64) *adaptState {
+	if space == 0 {
+		return nil
+	}
+	if s, ok := b.adapts[space]; ok {
+		return s
+	}
+	s := &adaptState{a: wakealign.NewAdapt(space), saved: time.Now()}
+	if s.a.Load(adaptPath(space)) == nil {
+		slog.Info("wake word aligner: speaker adaptation read", "requests", s.a.Requests())
+	}
+	s.at = s.a.Requests()
+	b.adapts[space] = s
+	return s
+}
+
+func adaptPath(space uint64) string {
+	return filepath.Join(layout.StateDir, fmt.Sprintf("wakealign-%016x.adapt", space))
+}
+
+func (b *pryonBackend) saveAdapt(space uint64, s *adaptState) {
+	if s.a.Requests() == s.at {
+		return
+	}
+	if err := s.a.Save(adaptPath(space)); err != nil {
+		slog.Warn("wake word aligner: speaker adaptation not saved", "err", err)
+		return
+	}
+	s.saved, s.at = time.Now(), s.a.Requests()
 }
 
 func (b *pryonBackend) failed() []string {

@@ -35,6 +35,9 @@ type Kind string
 const (
 	KindOpenWakeWord  Kind = "openwakeword"
 	KindMicroWakeWord Kind = "microwakeword"
+	// KindPryon is Amazon's own engine, the firmware's libpryon.so, on an Echo still running Fire OS
+	// (firmware.go). Its models are model sets the firmware carries, not files that arrive.
+	KindPryon Kind = "pryon"
 )
 
 type Model struct {
@@ -72,6 +75,10 @@ type Model struct {
 	// Retired is whether this file is an earlier image's word that is no longer offered for new choices
 	// (image.go): kept only while the device already has it chosen.
 	Retired bool
+
+	// Firmware is whether it is one of the device firmware's own (firmware.go): never cache, never
+	// deleted, and Path is the firmware's model set, outside the model directory.
+	Firmware bool
 }
 
 // manifest is the JSON that ships beside a model, as Home Assistant serves it from
@@ -106,7 +113,7 @@ type manifest struct {
 func Installed(dir string) ([]Model, error) {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return Firmware(), nil
 	}
 	if err != nil {
 		return nil, err
@@ -121,7 +128,7 @@ func Installed(dir string) ([]Model, error) {
 		id := strings.TrimSuffix(e.Name(), ".tflite")
 		out = append(out, load(dir, id))
 	}
-	return out, nil
+	return append(out, Firmware()...), nil
 }
 
 // kindAndHash asks the model which engine runs it, and hashes its bytes in the same read. An

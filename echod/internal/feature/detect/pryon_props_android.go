@@ -56,6 +56,9 @@ type pryonProps struct {
 	alarm  bool // AlarmState: an alarm or a timer ringing
 }
 
+// sounding is whether anything the room hears plays: music, a reply, a ring.
+func (p pryonProps) sounding() bool { return p.music || p.speech || p.alarm }
+
 // pryonPropsEvery is how often what plays is asked: a quarter of a second of audio.
 const pryonPropsEvery = pryonRate / 4
 

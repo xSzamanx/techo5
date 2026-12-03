@@ -1574,6 +1574,13 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		if !n.chimed.IsZero() {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
 		}
+		if n.woke && !n.confirmed && !n.followUp {
+			if from := afterTheWord(slot, history); from != history {
+				slog.Info("turn: the request starts where the word ended", "slot", slot+1, "history_ms", from.Milliseconds(),
+					"was_ms", history.Milliseconds())
+				history = from
+			}
+		}
 	}
 	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, n.chimed, preAudio)
 	// The phrase is logged for a follow-up too, because it is what chose the pipeline — not because

@@ -23,7 +23,7 @@ func Cached(dir string, inUse []string) ([]Model, int64) {
 	var stale []Model
 	var bytes int64
 	for _, m := range models {
-		if m.Uploaded || m.FromImage || slices.Contains(inUse, m.ID) {
+		if m.Uploaded || m.FromImage || m.Firmware || slices.Contains(inUse, m.ID) {
 			continue
 		}
 		stale = append(stale, m)

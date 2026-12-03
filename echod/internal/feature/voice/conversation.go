@@ -27,6 +27,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/agc"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/asplisten"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/triggers"
@@ -2219,6 +2220,9 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 	// A call up meanwhile holds the far end back from the room for as long as this listens (phone's
 	// playFarEnd), so the caller does not speak into the turn.
 	listened := phone.Get().TurnListening()
+	// On an Echo running Fire OS the microphone is Amazon's front end, which keeps adapting its cancellers to
+	// whoever talks unless told a request is being heard (lib/asplisten): held for as long as this stream runs.
+	heard := asplisten.Hold()
 	streams.Add(1)
 	safe.Go("turn audio", func() {
 		if done != nil {
@@ -2226,6 +2230,7 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 		}
 		defer streams.Done()
 		defer listened()
+		defer heard()
 		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, chimed, preAudio)
 	})
 }

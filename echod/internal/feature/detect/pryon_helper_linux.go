@@ -3,7 +3,7 @@
 package detect
 
 // Amazon's Pryon on TECHO5 Linux. The engine is an Echo's own firmware library (bionic, for Fire OS), which a musl
-// build without cgo cannot load, so each wake word runs it in a helper process: technolexa's tools/pryon_stream, in a
+// build without cgo cannot load, so each wake word runs it in a helper process: tools/pryon/pryon_stream, in a
 // chroot holding the firmware's /system (wake.PryonRoot; /proc, /sys and /dev bound in by whoever made it). The audio
 // goes to the helper's stdin, its results come back one line each:
 //
@@ -19,8 +19,9 @@ package detect
 // echo-dot-assist's wakealign/) is held after its accept until the helper says where its request starts, aligned in
 // the 2 s around Amazon's end once half a second past it is in, through the household's speaker adaptation (kept
 // beside the model, <word>-en-US.adapt) where it has one; with no answer near Amazon's end, or none 1.5 s past it,
-// the request starts pryonFallback before Amazon's end, as without a model. Only the word's own keyword wakes ("Alexa, stop" is one wake, as patch 0007 there), and the engine
-// is told what plays (AudioPlayerState, audio_playback, AlarmState) over the helper's control fd, as patch 0005 there.
+// the request starts pryonFallback before Amazon's end, as without a model. Only the word's own keyword wakes
+// ("Alexa, stop" is one wake: pryon_keyword.go), and the engine is told what plays (AudioPlayerState, audio_playback,
+// AlarmState) over the helper's control fd, as pryon_props_android.go tells it in process.
 // Where it runs on TECHO5's External ASP output (Amazon's front end through FrankenASP), it decides as on the Echo's
 // own Fire OS.
 

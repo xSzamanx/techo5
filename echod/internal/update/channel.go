@@ -33,6 +33,9 @@ func (c Channel) URL() string {
 	if !Published() {
 		return ""
 	}
+	if u := forkURL(c); u != "" { // this fork's own releases (fork.go)
+		return u
+	}
 	switch c {
 	case Dev:
 		return releases + "/download/dev/manifest.json"

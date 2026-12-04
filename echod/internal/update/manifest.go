@@ -106,7 +106,7 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
 	if err != nil {
 		return m, fmt.Errorf("update: the manifest has no signature: %w", err)
 	}
-	if err := verify(body, sig, releaseKey); err != nil {
+	if err := verifyManifest(body, sig); err != nil { // fork.go
 		return m, err
 	}
 	if err := json.Unmarshal(body, &m); err != nil {

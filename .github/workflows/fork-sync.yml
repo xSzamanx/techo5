@@ -1,0 +1,113 @@
+# This fork only: keeps it up to date with the original repository, once a day and on demand.
+#
+# Both branches are rebuilt from scratch on every run:
+# - main: HuskerMinion/techo5 main, plus one commit on top with this fork's own files (FORK_FILES:
+#   its workflows, and .github/fork with the release script and patches). A scheduled workflow only
+#   runs from the default branch, and main stays the default.
+# - amazon-wake-words: HuskerMinion/techo5 main, plus .github/fork/wake (technolexa's Amazon wake
+#   words from abort-retry-ignore/techo5's amazon-wake-words branch, with their conflicts against
+#   upstream resolved; a run warns when that branch has moved on), plus .github/fork/patches
+#   (devices update from this fork).
+#   The Show's tests have to pass before it is pushed. fork-release.yml builds releases the same way.
+# If a commit no longer applies or a test fails, the run fails, that branch stays as it was, and
+# GitHub emails the repository owner. A branch whose content didn't change isn't pushed.
+#
+# Because both branches are rebuilt every time, a commit added to them by hand would be lost: keep
+# your own work on another branch.
+#
+# Needs a secret SYNC_TOKEN: a fine-grained personal access token for this repository only, with
+# Contents and Workflows set to "Read and write". The built-in GITHUB_TOKEN cannot push upstream
+# commits that change .github/workflows.
+
+name: fork sync
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/HuskerMinion/techo5.git
+  WAKE_SOURCE: https://github.com/abort-retry-ignore/techo5.git
+  WAKE_BRANCH: amazon-wake-words
+  FORK_FILES: .github/workflows/fork-sync.yml .github/workflows/fork-release.yml .github/fork
+
+jobs:
+  sync:
+    if: ${{ github.repository == 'xSzamanx/techo5' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Fetch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream main
+          git fetch --no-tags origin main "$WAKE_BRANCH"
+
+      - name: Rebuild main
+        run: |
+          # The fork's files as main has them now: the commit is rebuilt with the same message.
+          tar -cf "$RUNNER_TEMP/fork-files.tar" $FORK_FILES
+          own=$(git log -1 --format=%H origin/main -- $FORK_FILES)
+          git checkout -B new-main upstream/main
+          tar -xf "$RUNNER_TEMP/fork-files.tar"
+          git add $FORK_FILES
+          git commit -C "$own"
+          if git diff --quiet origin/main new-main; then
+            echo "main is already up to date"
+          else
+            git diff --stat origin/main new-main | tail -1
+            git push --force-with-lease=main:origin/main origin new-main:refs/heads/main
+          fi
+
+      - name: Rebuild amazon-wake-words
+        id: wake
+        run: |
+          mkdir -p "$RUNNER_TEMP/patches"
+          tar -xf "$RUNNER_TEMP/fork-files.tar" -C "$RUNNER_TEMP/patches" .github/fork
+          fork="$RUNNER_TEMP/patches/.github/fork"
+          head=$(git ls-remote "$WAKE_SOURCE" "refs/heads/$WAKE_BRANCH" | cut -f1)
+          if [ "$head" != "$(cat "$fork/wake/SOURCE")" ]; then
+            echo "::warning::$WAKE_SOURCE $WAKE_BRANCH is now at $head, not the commit .github/fork/wake was made from: its new commits are not on amazon-wake-words"
+          fi
+          git checkout -B new-wake upstream/main
+          git am --3way "$fork"/wake/*.patch
+          git am --3way "$fork"/patches/*.patch
+          if git diff --quiet "origin/$WAKE_BRANCH" new-wake; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "amazon-wake-words is already up to date"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat "origin/$WAKE_BRANCH" new-wake | tail -1
+          fi
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: steps.wake.outputs.changed == 'true'
+        with:
+          go-version: '1.27'
+          cache-dependency-path: echod/go.sum
+
+      - name: Test amazon-wake-words
+        if: steps.wake.outputs.changed == 'true'
+        working-directory: echod
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Push amazon-wake-words
+        if: steps.wake.outputs.changed == 'true'
+        run: git push --force-with-lease="$WAKE_BRANCH:origin/$WAKE_BRANCH" origin "new-wake:refs/heads/$WAKE_BRANCH"

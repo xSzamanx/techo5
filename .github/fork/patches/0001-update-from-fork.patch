@@ -1,0 +1,185 @@
+From f55b33a944d99b2f41ffbc4e6b99528e35134ea5 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=C5=81ukasz=20Szuman?= <lukasz.szuman@gmail.com>
+Date: Fri, 4 Dec 2026 21:37:56 +0100
+Subject: [PATCH] update: take updates from the xSzamanx/techo5 fork
+
+Show and Echo Dot builds check the fork's rolling releases (aww-show,
+aww-dot) for their manifest, and believe one signed by the fork's
+release key as well as the upstream one. The add-on catalog keeps the
+upstream key. Spot and panel builds are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ echod/internal/update/channel.go     |  3 ++
+ echod/internal/update/fork.go        | 36 ++++++++++++++++++++++++
+ echod/internal/update/fork_cronos.go |  6 ++++
+ echod/internal/update/fork_dot.go    |  7 +++++
+ echod/internal/update/fork_other.go  |  9 ++++++
+ echod/internal/update/fork_test.go   | 41 ++++++++++++++++++++++++++++
+ echod/internal/update/manifest.go    |  2 +-
+ 7 files changed, 103 insertions(+), 1 deletion(-)
+ create mode 100644 echod/internal/update/fork.go
+ create mode 100644 echod/internal/update/fork_cronos.go
+ create mode 100644 echod/internal/update/fork_dot.go
+ create mode 100644 echod/internal/update/fork_other.go
+ create mode 100644 echod/internal/update/fork_test.go
+
+diff --git a/echod/internal/update/channel.go b/echod/internal/update/channel.go
+index 6595388c..fb595e05 100644
+--- a/echod/internal/update/channel.go
++++ b/echod/internal/update/channel.go
+@@ -33,6 +33,9 @@ func (c Channel) URL() string {
+ 	if !Published() {
+ 		return ""
+ 	}
++	if u := forkURL(c); u != "" { // this fork's own releases (fork.go)
++		return u
++	}
+ 	switch c {
+ 	case Dev:
+ 		return releases + "/download/dev/manifest.json"
+diff --git a/echod/internal/update/fork.go b/echod/internal/update/fork.go
+new file mode 100644
+index 00000000..4afc40b8
+--- /dev/null
++++ b/echod/internal/update/fork.go
+@@ -0,0 +1,36 @@
++//go:build !spot && !panel
++
++package update
++
++// This fork (xSzamanx/techo5) publishes its own builds, with Amazon's wake words, and its devices
++// update from there rather than from HuskerMinion's releases. The fork's release workflow
++// (.github/workflows/fork-release.yml) takes each upstream release, swaps in its own daemon, and
++// signs the manifest with the fork's key.
++//
++// Each device line has a rolling release of its own (forkChannel), holding only manifest.json and
++// its signature, replaced on every fork release. GitHub's "latest" cannot be used: the Show and Dot
++// lines share this one repository.
++
++// forkReleases is where the fork's releases are published.
++const forkReleases = "https://github.com/xSzamanx/techo5/releases"
++
++// forkKey is the public half of the fork's release signing key.
++const forkKey = "M5OrI/N0OLdOCVYfKhHsny7UhK9nEdczl7A3KNYi67M="
++
++// forkURL is the fork's manifest for a channel: <forkChannel> for stable, <forkChannel>-dev for dev.
++func forkURL(c Channel) string {
++	tag := forkChannel
++	if c == Dev {
++		tag += "-dev"
++	}
++	return forkReleases + "/download/" + tag + "/manifest.json"
++}
++
++// verifyManifest takes a manifest signed by the fork's key. One signed by the upstream release key
++// is still believed, so a manifest the fork republishes unchanged needs no signature of its own.
++func verifyManifest(body, sig []byte) error {
++	if err := verify(body, sig, forkKey); err == nil {
++		return nil
++	}
++	return verify(body, sig, releaseKey)
++}
+diff --git a/echod/internal/update/fork_cronos.go b/echod/internal/update/fork_cronos.go
+new file mode 100644
+index 00000000..ca790fd6
+--- /dev/null
++++ b/echod/internal/update/fork_cronos.go
+@@ -0,0 +1,6 @@
++//go:build !dot && !spot && !panel
++
++package update
++
++// forkChannel is the rolling release the fork's Show builds are announced in (fork.go).
++const forkChannel = "aww-show"
+diff --git a/echod/internal/update/fork_dot.go b/echod/internal/update/fork_dot.go
+new file mode 100644
+index 00000000..421af5f9
+--- /dev/null
++++ b/echod/internal/update/fork_dot.go
+@@ -0,0 +1,7 @@
++//go:build dot
++
++package update
++
++// forkChannel is the rolling release the fork's Echo Dot builds are announced in (fork.go). The Dot 2
++// and Dot 3 read the same manifest: each takes its own entry from it.
++const forkChannel = "aww-dot"
+diff --git a/echod/internal/update/fork_other.go b/echod/internal/update/fork_other.go
+new file mode 100644
+index 00000000..56c4b79b
+--- /dev/null
++++ b/echod/internal/update/fork_other.go
+@@ -0,0 +1,9 @@
++//go:build spot || panel
++
++package update
++
++// The fork publishes nothing for these builds: they keep the upstream channels and key.
++
++func forkURL(Channel) string { return "" }
++
++func verifyManifest(body, sig []byte) error { return verify(body, sig, releaseKey) }
+diff --git a/echod/internal/update/fork_test.go b/echod/internal/update/fork_test.go
+new file mode 100644
+index 00000000..6734d4ce
+--- /dev/null
++++ b/echod/internal/update/fork_test.go
+@@ -0,0 +1,41 @@
++//go:build !spot && !panel
++
++package update
++
++import (
++	"crypto/ed25519"
++	"encoding/base64"
++	"testing"
++)
++
++func TestForkChannels(t *testing.T) {
++	if got, want := Stable.URL(), forkReleases+"/download/"+forkChannel+"/manifest.json"; got != want {
++		t.Errorf("stable: %s, want %s", got, want)
++	}
++	if got, want := Dev.URL(), forkReleases+"/download/"+forkChannel+"-dev/manifest.json"; got != want {
++		t.Errorf("dev: %s, want %s", got, want)
++	}
++	if k, err := base64.StdEncoding.DecodeString(forkKey); err != nil || len(k) != ed25519.PublicKeySize {
++		t.Errorf("forkKey is not an ed25519 public key: %v", err)
++	}
++}
++
++func TestForkManifestKeys(t *testing.T) {
++	body := []byte(`{"version":"v9.9.9"}`)
++	seed, pub := testKey(t)
++	sig, err := Sign(body, seed)
++	if err != nil {
++		t.Fatal(err)
++	}
++	restore := releaseKey
++	t.Cleanup(func() { releaseKey = restore })
++	releaseKey = pub
++	if err := verifyManifest(body, []byte(sig)); err != nil {
++		t.Errorf("a manifest signed by the upstream key was refused: %v", err)
++	}
++	_, other := testKey(t)
++	releaseKey = other
++	if err := verifyManifest(body, []byte(sig)); err == nil {
++		t.Error("a manifest signed by neither key was taken")
++	}
++}
+diff --git a/echod/internal/update/manifest.go b/echod/internal/update/manifest.go
+index f89741d7..f7248dc0 100644
+--- a/echod/internal/update/manifest.go
++++ b/echod/internal/update/manifest.go
+@@ -106,7 +106,7 @@ func Fetch(ctx context.Context, c Channel) (Manifest, error) {
+ 	if err != nil {
+ 		return m, fmt.Errorf("update: the manifest has no signature: %w", err)
+ 	}
+-	if err := verify(body, sig, releaseKey); err != nil {
++	if err := verifyManifest(body, sig); err != nil { // fork.go
+ 		return m, err
+ 	}
+ 	if err := json.Unmarshal(body, &m); err != nil {
+-- 
+2.56.0.windows.4
+

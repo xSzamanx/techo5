@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: technolexa <build@localhost>
+Date: Fri, 4 Dec 2026 12:48:08 +1300
+Subject: [PATCH 13/13] detect, wake: comments name this tree's paths; US
+ spelling
+
+Comments pointed at the series' patch numbers and at technolexa's copy of
+the helper; they now name the files here (tools/pryon/pryon_stream.c,
+pryon_keyword.go, pryon_props_android.go). "learned" and "canceled" in US
+spelling. wakealign.c and wakealign.h stay as echo-dot-assist has them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ echod/internal/feature/detect/front_panel.go              | 4 ++--
+ echod/internal/feature/detect/front_panel_test.go         | 2 +-
+ echod/internal/feature/detect/pryon_align_android_test.go | 2 +-
+ echod/internal/feature/detect/pryon_android.go            | 2 +-
+ echod/internal/feature/detect/pryon_helper_linux.go       | 7 ++++---
+ echod/internal/feature/detect/pryon_helper_linux_test.go  | 2 +-
+ echod/internal/feature/detect/pryon_props_android_test.go | 2 +-
+ echod/internal/lib/wake/firmware.go                       | 2 +-
+ echod/internal/lib/wakealign/wakealign.go                 | 4 ++--
+ 9 files changed, 14 insertions(+), 13 deletions(-)
+
+diff --git a/echod/internal/feature/detect/front_panel.go b/echod/internal/feature/detect/front_panel.go
+index d5dc8b5f..8bc227ed 100644
+--- a/echod/internal/feature/detect/front_panel.go
++++ b/echod/internal/feature/detect/front_panel.go
+@@ -2,8 +2,8 @@
+ 
+ package detect
+ 
+-// exactByDefault: the Panel scores its microWakeWord words on the exact front end (ExactFrontEnd). technolexa
+-// (TECHO5 Panel on an Echo's own Fire OS) wakes on Amazon's engine, so only the stop and command words run on
++// exactByDefault: the Panel scores its microWakeWord words on the exact front end (ExactFrontEnd). A Panel on an
++// Echo's own Fire OS wakes on Amazon's engine, so only the stop and command words run on
+ // microWakeWord here, and the exact front end costs no more CPU than the approximate one (TECHO5 #795, the
+ // maintainer); on the Echos' audio it scored the word better (replays, 2026-12-03). TECHO5_WAKE_FRONTEND=approx
+ // is still the way back.
+diff --git a/echod/internal/feature/detect/front_panel_test.go b/echod/internal/feature/detect/front_panel_test.go
+index 725113fb..8c6088fd 100644
+--- a/echod/internal/feature/detect/front_panel_test.go
++++ b/echod/internal/feature/detect/front_panel_test.go
+@@ -4,7 +4,7 @@ package detect
+ 
+ import "testing"
+ 
+-// TestThePanelWakesOnTheExactFrontEnd: the Panel's microWakeWord words (technolexa: the stop and command words) run on
++// TestThePanelWakesOnTheExactFrontEnd: the Panel's microWakeWord words (on an Echo's Fire OS, the stop and command words) run on
+ // the exact front end unless TECHO5_WAKE_FRONTEND says otherwise.
+ func TestThePanelWakesOnTheExactFrontEnd(t *testing.T) {
+ 	if !exactByDefault || !exactFrontEnd("", exactByDefault) || exactFrontEnd("approx", exactByDefault) {
+diff --git a/echod/internal/feature/detect/pryon_align_android_test.go b/echod/internal/feature/detect/pryon_align_android_test.go
+index 45c67f88..7d602e5a 100644
+--- a/echod/internal/feature/detect/pryon_align_android_test.go
++++ b/echod/internal/feature/detect/pryon_align_android_test.go
+@@ -13,7 +13,7 @@ import (
+ 
+ // TestPryonAlignedReplay: Amazon's engine and the wake word aligner as on an Echo running Fire OS, on a recording of
+ // Amazon's processed stream fed at the pace audio comes; each wake's aligned start is logged ("the word aligned"), to
+-// be held against the same recording through TECHO5 Linux's helper (tools/pryon_stream -a). Runs only where given:
++// be held against the same recording through TECHO5 Linux's helper (tools/pryon/pryon_stream -a). Runs only where given:
+ //
+ //	TECHO5_PRYON_MANIFEST   the model set
+ //	TECHO5_PRYON_ALIGN_WAV  16 kHz mono 16-bit
+diff --git a/echod/internal/feature/detect/pryon_android.go b/echod/internal/feature/detect/pryon_android.go
+index ab66eee9..e9432f92 100644
+--- a/echod/internal/feature/detect/pryon_android.go
++++ b/echod/internal/feature/detect/pryon_android.go
+@@ -498,7 +498,7 @@ func (b *pryonBackend) advance(id string, d *pryonDecoder) {
+ }
+ 
+ // align runs one alignment off the audio path (main.c align_thread): through the household's adaptation where it has a
+-// transform, plainly where that finds nothing near Amazon's end; what it settled on is learnt from.
++// transform, plainly where that finds nothing near Amazon's end; what it settled on is learned from.
+ func (b *pryonBackend) align(m *wakealign.Model, ad *adaptState, win []int16, from, end uint64, done chan<- int64) {
+ 	defer b.aligning.Store(false)
+ 	began := time.Now()
+diff --git a/echod/internal/feature/detect/pryon_helper_linux.go b/echod/internal/feature/detect/pryon_helper_linux.go
+index 514f946f..86a7f0ee 100644
+--- a/echod/internal/feature/detect/pryon_helper_linux.go
++++ b/echod/internal/feature/detect/pryon_helper_linux.go
+@@ -3,7 +3,7 @@
+ package detect
+ 
+ // Amazon's Pryon on TECHO5 Linux. The engine is an Echo's own firmware library (bionic, for Fire OS), which a musl
+-// build without cgo cannot load, so each wake word runs it in a helper process: technolexa's tools/pryon_stream, in a
++// build without cgo cannot load, so each wake word runs it in a helper process: tools/pryon/pryon_stream, in a
+ // chroot holding the firmware's /system (wake.PryonRoot; /proc, /sys and /dev bound in by whoever made it). The audio
+ // goes to the helper's stdin, its results come back one line each:
+ //
+@@ -19,8 +19,9 @@ package detect
+ // echo-dot-assist's wakealign/) is held after its accept until the helper says where its request starts, aligned in
+ // the 2 s around Amazon's end once half a second past it is in, through the household's speaker adaptation (kept
+ // beside the model, <word>-en-US.adapt) where it has one; with no answer near Amazon's end, or none 1.5 s past it,
+-// the request starts pryonFallback before Amazon's end, as without a model. Only the word's own keyword wakes ("Alexa, stop" is one wake, as patch 0007 there), and the engine
+-// is told what plays (AudioPlayerState, audio_playback, AlarmState) over the helper's control fd, as patch 0005 there.
++// the request starts pryonFallback before Amazon's end, as without a model. Only the word's own keyword wakes
++// ("Alexa, stop" is one wake: pryon_keyword.go), and the engine is told what plays (AudioPlayerState, audio_playback,
++// AlarmState) over the helper's control fd, as pryon_props_android.go tells it in process.
+ // Where it runs on TECHO5's External ASP output (Amazon's front end through FrankenASP), it decides as on the Echo's
+ // own Fire OS.
+ 
+diff --git a/echod/internal/feature/detect/pryon_helper_linux_test.go b/echod/internal/feature/detect/pryon_helper_linux_test.go
+index 02abb5fa..4b12f767 100644
+--- a/echod/internal/feature/detect/pryon_helper_linux_test.go
++++ b/echod/internal/feature/detect/pryon_helper_linux_test.go
+@@ -13,7 +13,7 @@ import (
+ 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
+ )
+ 
+-// TestPryonHelper: a stand-in for tools/pryon_stream reports STOP, then the word, then a near miss. Only the word
++// TestPryonHelper: a stand-in for tools/pryon/pryon_stream reports STOP, then the word, then a near miss. Only the word
+ // wakes, once; the near miss is one; what plays reaches the helper's control fd; a helper that ends is started again.
+ func TestPryonHelper(t *testing.T) {
+ 	dir := t.TempDir()
+diff --git a/echod/internal/feature/detect/pryon_props_android_test.go b/echod/internal/feature/detect/pryon_props_android_test.go
+index ef872b12..ab952bca 100644
+--- a/echod/internal/feature/detect/pryon_props_android_test.go
++++ b/echod/internal/feature/detect/pryon_props_android_test.go
+@@ -16,7 +16,7 @@ import (
+ //	TECHO5_PRYON_MANIFEST=/system/local/models/keyword/en-US/ALEXA/pryon.manifest
+ //
+ // On an Echo running Fire OS, or in a bionic sandbox holding the firmware's /system (under qemu-arm). What the
+-// properties do to the engine's decisions is the model's own: see techo5-fireos's tools/pryon_stream.c -p.
++// properties do to the engine's decisions is the model's own: see tools/pryon/pryon_stream.c -p.
+ func TestPryonClientProperties(t *testing.T) {
+ 	manifest := os.Getenv("TECHO5_PRYON_MANIFEST")
+ 	if manifest == "" {
+diff --git a/echod/internal/lib/wake/firmware.go b/echod/internal/lib/wake/firmware.go
+index 8acbb1cd..582f4e81 100644
+--- a/echod/internal/lib/wake/firmware.go
++++ b/echod/internal/lib/wake/firmware.go
+@@ -9,7 +9,7 @@ import (
+ // with TECHO5 Panel on top (the Echo Show 5, checkers) keeps Pryon model sets under
+ // /system/local/models/keyword/<locale>/<WORD>/pryon.manifest, and runs them on the firmware's own
+ // libpryon.so (feature/detect/pryon_android.go), on the audio Fire OS's own front end has already
+-// beamformed and echo cancelled. They are listed beside the downloaded models under ids of their own,
++// beamformed and echo canceled. They are listed beside the downloaded models under ids of their own,
+ // are never cache (cache.go), and only a build that can run them lists them (firmwareEngine).
+ 
+ // FirmwareRoot is where Fire OS keeps its keyword model sets. A var, for tests.
+diff --git a/echod/internal/lib/wakealign/wakealign.go b/echod/internal/lib/wakealign/wakealign.go
+index 1ad2193e..9c8bbd7b 100644
+--- a/echod/internal/lib/wakealign/wakealign.go
++++ b/echod/internal/lib/wakealign/wakealign.go
+@@ -89,11 +89,11 @@ func (a *Adapt) Free() {
+ 	}
+ }
+ 
+-// Have is whether it holds a transform to align through; Requests how many requests it learnt from.
++// Have is whether it holds a transform to align through; Requests how many requests it learned from.
+ func (a *Adapt) Have() bool    { return a.p.have != 0 }
+ func (a *Adapt) Requests() int { return int(a.p.requests) }
+ 
+-// Estimate makes the transform from what it learnt; true when it did.
++// Estimate makes the transform from what it learned; true when it did.
+ func (a *Adapt) Estimate() bool { return C.wakealign_estimate(a.p) == 1 }
+ 
+ // Load reads what was saved for its space; an error for a missing file, another space or a damaged one.

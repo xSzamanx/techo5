@@ -26,6 +26,15 @@ func forkURL(c Channel) string {
 	return forkReleases + "/download/" + tag + "/manifest.json"
 }
 
+// verifyCatalog takes an add-on catalog (its domain and bytes) signed by the fork's key, as the fork
+// publishes it (feature/addons/fork_catalog.go), or by the upstream release key.
+func verifyCatalog(body, sig []byte) error {
+	if err := verify(body, sig, forkKey); err == nil {
+		return nil
+	}
+	return verify(body, sig, releaseKey)
+}
+
 // verifyManifest takes a manifest signed by the fork's key. One signed by the upstream release key
 // is still believed, so a manifest the fork republishes unchanged needs no signature of its own.
 func verifyManifest(body, sig []byte) error {

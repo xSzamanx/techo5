@@ -236,12 +236,12 @@ func SignCatalogV2(catalog []byte, seed string) (string, error) {
 // keeps the catalog it last fetched and checks it again when it reads it back, so a copy changed on the
 // device's storage is not believed either.
 func VerifyCatalog(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomain), body...), sig, releaseKey)
+	return verifyCatalog(append([]byte(CatalogDomain), body...), sig) // fork.go
 }
 
 // VerifyCatalogV2 is VerifyCatalog for the format 2 catalog.
 func VerifyCatalogV2(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomainV2), body...), sig, releaseKey)
+	return verifyCatalog(append([]byte(CatalogDomainV2), body...), sig) // fork.go
 }
 
 // FetchSignedCatalog is Fetch for the add-on catalog (feature/addons). The file is fetched through the

@@ -25,8 +25,8 @@ import (
 // catalogV2URL is the same catalog in format 2, beside it, which this build asks for first. catalog.json
 // stays format 1 for the devices that read only that, with what they can read of it; the two are
 // written from one source with one serial (cmd/mkcatalog). Until catalog-v2.json is published, this
-// build takes catalog.json.
-const (
+// build takes catalog.json. Variables only so this fork's builds can name its own (fork_catalog.go).
+var (
 	catalogURL   = "https://github.com/HuskerMinion/techo5/releases/download/addons/catalog.json"
 	catalogV2URL = "https://github.com/HuskerMinion/techo5/releases/download/addons/catalog-v2.json"
 )

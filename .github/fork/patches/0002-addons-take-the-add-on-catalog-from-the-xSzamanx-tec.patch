@@ -1,0 +1,171 @@
+From 4531ec6e571f5ab2eaa73d331e1f360b9bf75881 Mon Sep 17 00:00:00 2001
+From: xSzamanx <lukasz.szuman@gmail.com>
+Date: Sun, 13 Dec 2026 08:07:17 +0100
+Subject: [PATCH] addons: take the add-on catalog from the xSzamanx/techo5 fork
+
+Show and Echo Dot builds read the add-on catalog from the fork's
+rolling release aww-addons (upstream's catalog with the fork's add-ons,
+signed with the fork's key at upstream's serial, by
+.github/workflows/fork-addons.yml), and believe a catalog signed by the
+fork's release key as well as the upstream one. Spot and panel builds
+are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ echod/internal/feature/addons/catalogstore.go |  4 ++--
+ echod/internal/feature/addons/fork_catalog.go | 17 ++++++++++++++
+ .../feature/addons/fork_catalog_test.go       | 19 +++++++++++++++
+ echod/internal/update/fork.go                 |  9 ++++++++
+ echod/internal/update/fork_other.go           |  2 ++
+ echod/internal/update/fork_test.go            | 23 +++++++++++++++++++
+ echod/internal/update/trust.go                |  4 ++--
+ 7 files changed, 74 insertions(+), 4 deletions(-)
+ create mode 100644 echod/internal/feature/addons/fork_catalog.go
+ create mode 100644 echod/internal/feature/addons/fork_catalog_test.go
+
+diff --git a/echod/internal/feature/addons/catalogstore.go b/echod/internal/feature/addons/catalogstore.go
+index 85f17323..9c1dd5e2 100644
+--- a/echod/internal/feature/addons/catalogstore.go
++++ b/echod/internal/feature/addons/catalogstore.go
+@@ -25,8 +25,8 @@ import (
+ // catalogV2URL is the same catalog in format 2, beside it, which this build asks for first. catalog.json
+ // stays format 1 for the devices that read only that, with what they can read of it; the two are
+ // written from one source with one serial (cmd/mkcatalog). Until catalog-v2.json is published, this
+-// build takes catalog.json.
+-const (
++// build takes catalog.json. Variables only so this fork's builds can name its own (fork_catalog.go).
++var (
+ 	catalogURL   = "https://github.com/HuskerMinion/techo5/releases/download/addons/catalog.json"
+ 	catalogV2URL = "https://github.com/HuskerMinion/techo5/releases/download/addons/catalog-v2.json"
+ )
+diff --git a/echod/internal/feature/addons/fork_catalog.go b/echod/internal/feature/addons/fork_catalog.go
+new file mode 100644
+index 00000000..7e58848d
+--- /dev/null
++++ b/echod/internal/feature/addons/fork_catalog.go
+@@ -0,0 +1,17 @@
++//go:build !spot && !panel
++
++package addons
++
++// This fork (xSzamanx/techo5) publishes its own add-on catalog: upstream's, as HuskerMinion signed and
++// published it, with the fork's add-ons added (techo5-aww, Amazon's wake words), signed with the fork's
++// key at upstream's serial (.github/workflows/fork-addons.yml). Its Show and Dot builds read it from the
++// rolling release aww-addons, and believe it signed by the fork's key or the upstream one
++// (update.VerifyCatalog). Spot and panel builds keep upstream's catalog.
++
++// forkCatalogs is where the fork's catalog is published.
++const forkCatalogs = "https://github.com/xSzamanx/techo5/releases/download/aww-addons/"
++
++func init() {
++	catalogURL = forkCatalogs + "catalog.json"
++	catalogV2URL = forkCatalogs + "catalog-v2.json"
++}
+diff --git a/echod/internal/feature/addons/fork_catalog_test.go b/echod/internal/feature/addons/fork_catalog_test.go
+new file mode 100644
+index 00000000..292141b8
+--- /dev/null
++++ b/echod/internal/feature/addons/fork_catalog_test.go
+@@ -0,0 +1,19 @@
++//go:build !spot && !panel
++
++package addons
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestForkCatalogURLs(t *testing.T) {
++	for _, u := range []string{catalogURL, catalogV2URL} {
++		if !strings.HasPrefix(u, forkCatalogs) {
++			t.Errorf("%s is not the fork's catalog", u)
++		}
++	}
++	if !strings.HasSuffix(catalogV2URL, "/catalog-v2.json") || !strings.HasSuffix(catalogURL, "/catalog.json") {
++		t.Errorf("catalog URLs: %s, %s", catalogURL, catalogV2URL)
++	}
++}
+diff --git a/echod/internal/update/fork.go b/echod/internal/update/fork.go
+index 4afc40b8..b916de29 100644
+--- a/echod/internal/update/fork.go
++++ b/echod/internal/update/fork.go
+@@ -26,6 +26,15 @@ func forkURL(c Channel) string {
+ 	return forkReleases + "/download/" + tag + "/manifest.json"
+ }
+ 
++// verifyCatalog takes an add-on catalog (its domain and bytes) signed by the fork's key, as the fork
++// publishes it (feature/addons/fork_catalog.go), or by the upstream release key.
++func verifyCatalog(body, sig []byte) error {
++	if err := verify(body, sig, forkKey); err == nil {
++		return nil
++	}
++	return verify(body, sig, releaseKey)
++}
++
+ // verifyManifest takes a manifest signed by the fork's key. One signed by the upstream release key
+ // is still believed, so a manifest the fork republishes unchanged needs no signature of its own.
+ func verifyManifest(body, sig []byte) error {
+diff --git a/echod/internal/update/fork_other.go b/echod/internal/update/fork_other.go
+index 56c4b79b..5dd34af6 100644
+--- a/echod/internal/update/fork_other.go
++++ b/echod/internal/update/fork_other.go
+@@ -7,3 +7,5 @@ package update
+ func forkURL(Channel) string { return "" }
+ 
+ func verifyManifest(body, sig []byte) error { return verify(body, sig, releaseKey) }
++
++func verifyCatalog(body, sig []byte) error { return verify(body, sig, releaseKey) }
+diff --git a/echod/internal/update/fork_test.go b/echod/internal/update/fork_test.go
+index 6734d4ce..b3ef4e71 100644
+--- a/echod/internal/update/fork_test.go
++++ b/echod/internal/update/fork_test.go
+@@ -39,3 +39,26 @@ func TestForkManifestKeys(t *testing.T) {
+ 		t.Error("a manifest signed by neither key was taken")
+ 	}
+ }
++
++func TestForkCatalogKeys(t *testing.T) {
++	body := []byte(`{"format":2,"serial":1,"addons":[]}`)
++	seed, pub := testKey(t)
++	sig, err := SignCatalogV2(body, seed)
++	if err != nil {
++		t.Fatal(err)
++	}
++	restore := releaseKey
++	t.Cleanup(func() { releaseKey = restore })
++	releaseKey = pub
++	if err := VerifyCatalogV2(body, []byte(sig)); err != nil {
++		t.Errorf("a catalog signed by the upstream key was refused: %v", err)
++	}
++	if err := VerifyCatalog(body, []byte(sig)); err == nil {
++		t.Error("a format 2 signature verified as format 1")
++	}
++	_, other := testKey(t)
++	releaseKey = other
++	if err := VerifyCatalogV2(body, []byte(sig)); err == nil {
++		t.Error("a catalog signed by neither key was taken")
++	}
++}
+diff --git a/echod/internal/update/trust.go b/echod/internal/update/trust.go
+index 38d5777b..7a4a2791 100644
+--- a/echod/internal/update/trust.go
++++ b/echod/internal/update/trust.go
+@@ -200,12 +200,12 @@ func SignCatalogV2(catalog []byte, seed string) (string, error) {
+ // keeps the catalog it last fetched and checks it again when it reads it back, so a copy changed on the
+ // device's storage is not believed either.
+ func VerifyCatalog(body, sig []byte) error {
+-	return verify(append([]byte(CatalogDomain), body...), sig, releaseKey)
++	return verifyCatalog(append([]byte(CatalogDomain), body...), sig) // fork.go
+ }
+ 
+ // VerifyCatalogV2 is VerifyCatalog for the format 2 catalog.
+ func VerifyCatalogV2(body, sig []byte) error {
+-	return verify(append([]byte(CatalogDomainV2), body...), sig, releaseKey)
++	return verifyCatalog(append([]byte(CatalogDomainV2), body...), sig) // fork.go
+ }
+ 
+ // FetchSignedCatalog is Fetch for the add-on catalog (feature/addons). The file is fetched through the
+-- 
+2.56.0.windows.4
+

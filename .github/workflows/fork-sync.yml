@@ -7,7 +7,7 @@
 # - amazon-wake-words: HuskerMinion/techo5 main, plus .github/fork/wake (technolexa's Amazon wake
 #   words from abort-retry-ignore/techo5's amazon-wake-words branch, with their conflicts against
 #   upstream resolved; a run warns when that branch has moved on), plus .github/fork/patches
-#   (devices update from this fork).
+#   (devices update, and install add-ons, from this fork).
 #   The Show's tests have to pass before it is pushed. fork-release.yml builds releases the same way.
 # If a commit no longer applies or a test fails, the run fails, that branch stays as it was, and
 # GitHub emails the repository owner. A branch whose content didn't change isn't pushed.
@@ -37,7 +37,7 @@ env:
   UPSTREAM: https://github.com/HuskerMinion/techo5.git
   WAKE_SOURCE: https://github.com/abort-retry-ignore/techo5.git
   WAKE_BRANCH: amazon-wake-words
-  FORK_FILES: .github/workflows/fork-sync.yml .github/workflows/fork-release.yml .github/fork
+  FORK_FILES: .github/workflows/fork-sync.yml .github/workflows/fork-release.yml .github/workflows/fork-addons.yml .github/fork
 
 jobs:
   sync:

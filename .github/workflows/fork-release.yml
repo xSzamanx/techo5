@@ -7,7 +7,7 @@
 #     abort-retry-ignore/techo5's amazon-wake-words branch (at the commit in .github/fork/wake/SOURCE),
 #     kept here with their conflicts against upstream resolved. A run warns when that branch has moved
 #     on, and the patches are then made again from it; and
-#   - .github/fork/patches/*.patch (devices take updates from this fork, signed with its key).
+#   - .github/fork/patches/*.patch (devices take updates and add-ons from this fork, signed with its key).
 # .github/fork/release.py then puts those builds into upstream's root filesystems and signs a new
 # manifest, whose notes (the release's description, and the release notes Home Assistant shows)
 # carry upstream's own notes for that release. Boot images and other assets stay upstream's. The

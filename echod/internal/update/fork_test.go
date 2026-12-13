@@ -39,3 +39,26 @@ func TestForkManifestKeys(t *testing.T) {
 		t.Error("a manifest signed by neither key was taken")
 	}
 }
+
+func TestForkCatalogKeys(t *testing.T) {
+	body := []byte(`{"format":2,"serial":1,"addons":[]}`)
+	seed, pub := testKey(t)
+	sig, err := SignCatalogV2(body, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := releaseKey
+	t.Cleanup(func() { releaseKey = restore })
+	releaseKey = pub
+	if err := VerifyCatalogV2(body, []byte(sig)); err != nil {
+		t.Errorf("a catalog signed by the upstream key was refused: %v", err)
+	}
+	if err := VerifyCatalog(body, []byte(sig)); err == nil {
+		t.Error("a format 2 signature verified as format 1")
+	}
+	_, other := testKey(t)
+	releaseKey = other
+	if err := VerifyCatalogV2(body, []byte(sig)); err == nil {
+		t.Error("a catalog signed by neither key was taken")
+	}
+}

@@ -30,8 +30,9 @@ const (
 	// Locale is the keyword model set the helper loads. The sandbox only knows en-US's for now.
 	Locale = "en-US"
 
-	// StoreDir is the Dots' device store, where the boot script and AdoptScript put the adopted engine.
-	StoreDir = "/store/techo5"
+	// StoreDir is the device store, where the boot script and AdoptScript put the adopted engine: the
+	// Dots' /store/techo5, or on a Show (this fork) /data/techo5-linux (store_*.go).
+	StoreDir = storeDir
 
 	// AdoptScript is the board's own script that mounts its Fire OS system read-only, adopts the engine
 	// into StoreDir and unmounts again (techo5-dot rootfs). Only Dot images have it.

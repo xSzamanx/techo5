@@ -1,0 +1,233 @@
+From 0f809097a42e5ddf02b312e898a47fd8fd559259 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=C5=81ukasz=20Szuman?= <lukasz.szuman@gmail.com>
+Date: Tue, 15 Dec 2026 07:56:10 +0100
+Subject: [PATCH] vendorwake: Amazon's engine on the Show
+
+A Show's store is the read-only root filesystem's partition, so the engine adopted for
+"Alexa (Amazon's engine)" is kept on userdata (/data/techo5-linux) beside the daemon's
+own files. The Dots keep /store/techo5.
+
+On a Show whose Fire OS is Android 9 or later (the Echo Show 8 2nd gen's Fire OS 7), the
+copy also takes <system>/usr/icu/icudt*.dat: without it the helper dies with SIGSEGV at
+0xfffffff8 right after bionic fails to open its ICU data, before READY. With it the engine
+starts in the sandbox and reports ALEXA and STOP. The Dots adopt as upstream does.
+
+The helper, its launcher and the Show's adopt script come with this fork's Show root
+filesystems.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ echod/internal/feature/vendorwake/adopt.go    |  6 ++
+ .../internal/feature/vendorwake/adopt_icu.go  | 75 +++++++++++++++++++
+ .../feature/vendorwake/adopt_icu_test.go      | 47 ++++++++++++
+ echod/internal/feature/vendorwake/runner.go   |  5 +-
+ .../internal/feature/vendorwake/store_dot.go  |  9 +++
+ .../internal/feature/vendorwake/store_show.go | 11 +++
+ 6 files changed, 151 insertions(+), 2 deletions(-)
+ create mode 100644 echod/internal/feature/vendorwake/adopt_icu.go
+ create mode 100644 echod/internal/feature/vendorwake/adopt_icu_test.go
+ create mode 100644 echod/internal/feature/vendorwake/store_dot.go
+ create mode 100644 echod/internal/feature/vendorwake/store_show.go
+
+diff --git a/echod/internal/feature/vendorwake/adopt.go b/echod/internal/feature/vendorwake/adopt.go
+index 9b130b59..58629626 100644
+--- a/echod/internal/feature/vendorwake/adopt.go
++++ b/echod/internal/feature/vendorwake/adopt.go
+@@ -273,6 +273,12 @@ func Adopt(opts Options) (Result, error) {
+ 	}
+ 	planned = append(planned, modelFiles...)
+ 
++	icuFiles, err := planICU(realSystem, systemDir)
++	if err != nil {
++		return Result{}, err
++	}
++	planned = append(planned, icuFiles...)
++
+ 	sort.Slice(planned, func(i, j int) bool {
+ 		return planned[i].rel < planned[j].rel
+ 	})
+diff --git a/echod/internal/feature/vendorwake/adopt_icu.go b/echod/internal/feature/vendorwake/adopt_icu.go
+new file mode 100644
+index 00000000..e44a9c5d
+--- /dev/null
++++ b/echod/internal/feature/vendorwake/adopt_icu.go
+@@ -0,0 +1,75 @@
++package vendorwake
++
++import (
++	"bufio"
++	"fmt"
++	"os"
++	"path"
++	"path/filepath"
++	"strconv"
++	"strings"
++)
++
++// icuMinSDK is the first Android release (9, Fire OS 7) whose bionic the engine cannot start without
++// its ICU data: on the Echo Show 8 2nd gen, pryon_stream dies with SIGSEGV at 0xfffffff8 right after
++// "bionic-icu: couldn't open libicuuc.so" when <system>/usr/icu is missing, and runs with it
++// (this fork, 2026-12-15). Fire OS 6 units run without it, so they are not given the 20-odd MB.
++const icuMinSDK = 28
++
++// planICU plans <system>/usr/icu/icudt*.dat into the mini root, where adoptICU is set and the unit's
++// Fire OS is Android 9 or later. A unit without the file adopts as before.
++func planICU(realSystem, systemDir string) ([]plannedFile, error) {
++	if !adoptICU || buildSDK(realSystem, systemDir) < icuMinSDK {
++		return nil, nil
++	}
++	dir, err := resolveWithin(realSystem, filepath.Join(systemDir, "usr", "icu"))
++	if err != nil {
++		return nil, nil
++	}
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		return nil, nil
++	}
++	var planned []plannedFile
++	for _, e := range entries {
++		name := e.Name()
++		if !strings.HasPrefix(name, "icudt") || !strings.HasSuffix(name, ".dat") || !isSafeBaseName(name) {
++			continue
++		}
++		src, err := resolveWithin(realSystem, filepath.Join(dir, name))
++		if err != nil {
++			return nil, fmt.Errorf("usr/icu/%s: %w", name, err)
++		}
++		st, err := os.Stat(src)
++		if err != nil {
++			return nil, fmt.Errorf("usr/icu/%s: %w", name, err)
++		}
++		if !st.Mode().IsRegular() {
++			continue
++		}
++		planned = append(planned, plannedFile{src: src, rel: path.Join("system/usr/icu", name), mode: 0o644, size: st.Size()})
++	}
++	return planned, nil
++}
++
++// buildSDK is ro.build.version.sdk from <system>/build.prop, or 0.
++func buildSDK(realSystem, systemDir string) int {
++	propPath, err := resolveWithin(realSystem, filepath.Join(systemDir, "build.prop"))
++	if err != nil {
++		return 0
++	}
++	f, err := os.Open(propPath)
++	if err != nil {
++		return 0
++	}
++	defer f.Close()
++	sc := bufio.NewScanner(f)
++	for sc.Scan() {
++		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
++		if ok && strings.TrimSpace(k) == "ro.build.version.sdk" {
++			n, _ := strconv.Atoi(strings.TrimSpace(v))
++			return n
++		}
++	}
++	return 0
++}
+diff --git a/echod/internal/feature/vendorwake/adopt_icu_test.go b/echod/internal/feature/vendorwake/adopt_icu_test.go
+new file mode 100644
+index 00000000..cfd3383b
+--- /dev/null
++++ b/echod/internal/feature/vendorwake/adopt_icu_test.go
+@@ -0,0 +1,47 @@
++//go:build !dot
++
++package vendorwake
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestPlanICUOnlyFromAndroid9(t *testing.T) {
++	for _, tc := range []struct {
++		sdk  string
++		want int
++	}{{"25", 0}, {"28", 1}, {"", 0}} {
++		sys := t.TempDir()
++		real, err := filepath.EvalSymlinks(sys)
++		if err != nil {
++			t.Fatal(err)
++		}
++		prop := "ro.build.display.id=PS75741\n"
++		if tc.sdk != "" {
++			prop += "ro.build.version.sdk=" + tc.sdk + "\n"
++		}
++		if err := os.WriteFile(filepath.Join(sys, "build.prop"), []byte(prop), 0o644); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.MkdirAll(filepath.Join(sys, "usr", "icu"), 0o755); err != nil {
++			t.Fatal(err)
++		}
++		for _, n := range []string{"icudt60l.dat", "other.dat"} {
++			if err := os.WriteFile(filepath.Join(sys, "usr", "icu", n), []byte("x"), 0o644); err != nil {
++				t.Fatal(err)
++			}
++		}
++		got, err := planICU(real, sys)
++		if err != nil {
++			t.Fatalf("sdk %q: %v", tc.sdk, err)
++		}
++		if len(got) != tc.want {
++			t.Fatalf("sdk %q: planned %d files, want %d", tc.sdk, len(got), tc.want)
++		}
++		if tc.want == 1 && got[0].rel != "system/usr/icu/icudt60l.dat" {
++			t.Fatalf("planned %q", got[0].rel)
++		}
++	}
++}
+diff --git a/echod/internal/feature/vendorwake/runner.go b/echod/internal/feature/vendorwake/runner.go
+index 0f73c284..d9012e86 100644
+--- a/echod/internal/feature/vendorwake/runner.go
++++ b/echod/internal/feature/vendorwake/runner.go
+@@ -38,8 +38,9 @@ const (
+ 	// on the unit.
+ 	Locale = "en-US"
+ 
+-	// StoreDir is the Dots' device store, where the boot script and AdoptScript put the adopted engine.
+-	StoreDir = "/store/techo5"
++	// StoreDir is the device store, where the boot script and AdoptScript put the adopted engine: the
++	// Dots' /store/techo5, or on a Show (this fork) /data/techo5-linux (store_*.go).
++	StoreDir = storeDir
+ 
+ 	// AdoptScript is the board's own script that mounts its Fire OS system read-only, adopts the engine
+ 	// into StoreDir and unmounts again (techo5-dot rootfs). Only Dot images have it.
+diff --git a/echod/internal/feature/vendorwake/store_dot.go b/echod/internal/feature/vendorwake/store_dot.go
+new file mode 100644
+index 00000000..1be82254
+--- /dev/null
++++ b/echod/internal/feature/vendorwake/store_dot.go
+@@ -0,0 +1,9 @@
++//go:build dot
++
++package vendorwake
++
++// storeDir is the Dots' device store.
++const storeDir = "/store/techo5"
++
++// adoptICU: the Dots adopt as upstream does (adopt_icu.go).
++const adoptICU = false
+diff --git a/echod/internal/feature/vendorwake/store_show.go b/echod/internal/feature/vendorwake/store_show.go
+new file mode 100644
+index 00000000..a036bb18
+--- /dev/null
++++ b/echod/internal/feature/vendorwake/store_show.go
+@@ -0,0 +1,11 @@
++//go:build !dot
++
++package vendorwake
++
++// storeDir is where a Show keeps the adopted engine (this fork). A Show's store is the read-only
++// root filesystem's partition, so the copy goes to userdata, beside the daemon's own files.
++const storeDir = "/data/techo5-linux"
++
++// adoptICU is whether the adopted engine gets the unit's ICU data, which a Show's Fire OS 7 engine
++// needs to start (adopt_icu.go). The Dots adopt as upstream does.
++const adoptICU = true
+-- 
+2.56.0.windows.4
+

@@ -273,6 +273,12 @@ func Adopt(opts Options) (Result, error) {
 	}
 	planned = append(planned, modelFiles...)
 
+	icuFiles, err := planICU(realSystem, systemDir)
+	if err != nil {
+		return Result{}, err
+	}
+	planned = append(planned, icuFiles...)
+
 	sort.Slice(planned, func(i, j int) bool {
 		return planned[i].rel < planned[j].rel
 	})

@@ -34,8 +34,9 @@ func TestBrownieTakesOnlyItsOwnAssets(t *testing.T) {
 	if !Published() {
 		t.Fatal("brownie build reports Published() == false")
 	}
-	if got := Stable.URL(); !strings.Contains(got, "/techo5-dot/releases/") {
-		t.Errorf("brownie stable channel URL is %q, want techo5-dot releases", got)
+	// This fork: the Dot 4th gen reads the fork's Dot channel, as the other Dots do (fork_dot.go).
+	if got, want := Stable.URL(), forkReleases+"/download/"+forkChannel+"/manifest.json"; got != want {
+		t.Errorf("brownie stable channel URL is %q, want the fork's Dot channel %q", got, want)
 	}
 
 	bin := func(key, hexChar string) Binary {

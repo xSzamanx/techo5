@@ -158,7 +158,12 @@ def main():
         bkey = key if key in m["binaries"] else "arm"
         name = os.path.basename(r["url"]).replace(upstream, args.version)
         if name == os.path.basename(r["url"]):
-            sys.exit("rootfs %s: %s does not carry the version %s" % (key, name, upstream))
+            # techo5-spot names its tarball without the version (techo5-spot-rootfs.tar.gz): the
+            # fork's copy gets it, so each fork release's files keep their own names.
+            stem, dot, ext = name.partition(".")
+            if not dot:
+                sys.exit("rootfs %s: %s has no extension" % (key, name))
+            name = "%s-%s.%s" % (stem, args.version, ext)
         src = os.path.join(work, os.path.basename(r["url"]))
         print("rootfs %s <- %s" % (key, r["url"]))
         download(r["url"], src, r)

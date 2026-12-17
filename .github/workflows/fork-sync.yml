@@ -89,7 +89,7 @@ jobs:
           go vet ./...
           # Some of upstream's tests depend on timing and fail now and then on a busy runner: a failing
           # run is tried once more, and only a test that fails twice fails the run.
-          for t in "" dot dot,donut dot,cannoli dot,cannoli,brownie; do
+          for t in "" dot dot,donut dot,cannoli dot,cannoli,brownie spot; do
             echo "== go test -tags '$t'"
             if ! go test -tags "$t" ./... > "$RUNNER_TEMP/test.log" 2>&1; then
               grep -E '^(--- FAIL|FAIL)' "$RUNNER_TEMP/test.log" || tail -40 "$RUNNER_TEMP/test.log"

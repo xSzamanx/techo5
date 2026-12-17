@@ -1,7 +1,8 @@
 # This fork only: publishes this fork's own releases, which its Echo devices update from.
 #
 # For each device line it takes upstream's newest release (HuskerMinion/techo5 for the Show,
-# HuskerMinion/techo5-dot for the Echo Dot) and builds the source of HuskerMinion/techo5's newest
+# HuskerMinion/techo5-dot for the Echo Dot, HuskerMinion/techo5-spot for the Echo Spot 1st gen) and
+# builds the source of HuskerMinion/techo5's newest
 # release with .github/fork/patches/*.patch: devices take updates and add-ons (techo5-aww) from this
 # fork, signed with its key, and a Show keeps Amazon's engine for "Alexa (Amazon's engine)" on userdata.
 # .github/fork/release.py then puts those builds into upstream's root filesystems and signs a new
@@ -15,8 +16,12 @@
 # from the same source, and .github/fork/show/techo5-vendor-wake-adopt, which copies the engine from
 # the copy of the unit's Fire OS /system kept on userdata (/data/amzn-test or the techo5-aww add-on's).
 # (the Show 8 2nd gen's Fire OS 7 engine also needs its ICU data, which patch 0003 copies).
-# release is tagged fork-show-<version> or fork-dot-<version>, and its manifest is copied to the
-# rolling release aww-show or aww-dot, which is where the devices look (echod/internal/update/fork.go).
+# The Spot's daemon, like the Dot's, is built from the Show release's source (with -tags spot); its
+# root filesystem, kernel and version number come from the techo5-spot release, and it keeps
+# upstream's add-on catalog (no Fire OS, so no Amazon engine, is left on a Spot).
+# release is tagged fork-show-<version>, fork-dot-<version> or fork-spot-<version>, and its manifest
+# is copied to the rolling release aww-show, aww-dot or aww-spot, which is where the devices look
+# (echod/internal/update/fork.go).
 #
 # Versions are upstream's plus _awwN (v1.6.63_aww2). A device ranks v1.6.63_aww2 and v1.6.63_aww3 the
 # same, so a device is offered an update only when upstream's version goes up: a run publishes once per
@@ -42,9 +47,9 @@ on:
   workflow_dispatch:
     inputs:
       line:
-        description: 'Device line'
+        description: 'Device line (both: every line)'
         type: choice
-        options: [both, show, dot]
+        options: [both, show, dot, spot]
         default: both
       force:
         description: 'Publish even if this upstream version already has a fork release (as _aww2, ...)'
@@ -89,6 +94,13 @@ jobs:
               arm-cannoli dot,cannoli
               arm-brownie dot,cannoli,brownie
             tests: 'dot dot,donut dot,cannoli dot,cannoli,brownie'
+            extra: ''
+          - line: spot
+            upstream: HuskerMinion/techo5-spot
+            tagprefix: 'spot-'
+            builds: |
+              arm-spot spot
+            tests: 'spot'
             extra: ''
     env:
       GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
@@ -215,7 +227,11 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/up.json" "$up/manifest.json"
           curl -fsSL -o "$RUNNER_TEMP/up.json.sig" "$up/manifest.json.sig"
           {
-            echo "TECHO5 $VERSION: upstream [$UTAG](https://github.com/$UPSTREAM_REPO/releases/tag/$UTAG) (source: HuskerMinion/techo5 $STAG), published by this fork. It takes add-ons from this fork's catalog, which has [techo5-aww](https://github.com/xSzamanx/techo5-aww-addon) (Amazon's wake words through its engine)."
+            if [ "$LINE" = spot ]; then
+              echo "TECHO5 $VERSION: upstream [$UTAG](https://github.com/$UPSTREAM_REPO/releases/tag/$UTAG) (source: HuskerMinion/techo5 $STAG), published by this fork. It takes add-ons from upstream's catalog."
+            else
+              echo "TECHO5 $VERSION: upstream [$UTAG](https://github.com/$UPSTREAM_REPO/releases/tag/$UTAG) (source: HuskerMinion/techo5 $STAG), published by this fork. It takes add-ons from this fork's catalog, which has [techo5-aww](https://github.com/xSzamanx/techo5-aww-addon) (Amazon's wake words through its engine)."
+            fi
             case "$VERSION" in
               *_aww1) ;;
               *)
@@ -252,7 +268,7 @@ jobs:
         run: |
           git tag "$TAG" HEAD
           git push origin "refs/tags/$TAG"
-          # The repository's front page shows the Show's newest release; a Dot release is never "Latest".
+          # The repository's front page shows the Show's newest release; a Dot or Spot release is never "Latest".
           latest=false
           [ "$LINE" = show ] && latest=true
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest="$latest" \

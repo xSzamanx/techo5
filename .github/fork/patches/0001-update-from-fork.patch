@@ -1,12 +1,12 @@
-From f55b33a944d99b2f41ffbc4e6b99528e35134ea5 Mon Sep 17 00:00:00 2001
+From be79fbdfc5b725b5a44ca8935b066603b22401e8 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=C5=81ukasz=20Szuman?= <lukasz.szuman@gmail.com>
 Date: Fri, 4 Dec 2026 21:37:56 +0100
 Subject: [PATCH] update: take updates from the xSzamanx/techo5 fork
 
-Show and Echo Dot builds check the fork's rolling releases (aww-show,
-aww-dot) for their manifest, and believe one signed by the fork's
-release key as well as the upstream one. The add-on catalog keeps the
-upstream key. Spot and panel builds are unchanged.
+Show, Echo Dot and Echo Spot builds check the fork's rolling releases
+(aww-show, aww-dot, aww-spot) for their manifest, and believe one signed
+by the fork's release key as well as the upstream one. The add-on catalog
+keeps the upstream key. Panel builds are unchanged.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -15,17 +15,19 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  echod/internal/update/fork_cronos.go |  6 ++++
  echod/internal/update/fork_dot.go    |  7 +++++
  echod/internal/update/fork_other.go  |  9 ++++++
+ echod/internal/update/fork_spot.go   |  6 ++++
  echod/internal/update/fork_test.go   | 41 ++++++++++++++++++++++++++++
  echod/internal/update/manifest.go    |  2 +-
- 7 files changed, 103 insertions(+), 1 deletion(-)
+ 8 files changed, 109 insertions(+), 1 deletion(-)
  create mode 100644 echod/internal/update/fork.go
  create mode 100644 echod/internal/update/fork_cronos.go
  create mode 100644 echod/internal/update/fork_dot.go
  create mode 100644 echod/internal/update/fork_other.go
+ create mode 100644 echod/internal/update/fork_spot.go
  create mode 100644 echod/internal/update/fork_test.go
 
 diff --git a/echod/internal/update/channel.go b/echod/internal/update/channel.go
-index 6595388c..fb595e05 100644
+index 180be392..15788526 100644
 --- a/echod/internal/update/channel.go
 +++ b/echod/internal/update/channel.go
 @@ -33,6 +33,9 @@ func (c Channel) URL() string {
@@ -40,11 +42,11 @@ index 6595388c..fb595e05 100644
  		return releases + "/download/dev/manifest.json"
 diff --git a/echod/internal/update/fork.go b/echod/internal/update/fork.go
 new file mode 100644
-index 00000000..4afc40b8
+index 00000000..746629ce
 --- /dev/null
 +++ b/echod/internal/update/fork.go
 @@ -0,0 +1,36 @@
-+//go:build !spot && !panel
++//go:build !panel
 +
 +package update
 +
@@ -54,7 +56,7 @@ index 00000000..4afc40b8
 +// signs the manifest with the fork's key.
 +//
 +// Each device line has a rolling release of its own (forkChannel), holding only manifest.json and
-+// its signature, replaced on every fork release. GitHub's "latest" cannot be used: the Show and Dot
++// its signature, replaced on every fork release. GitHub's "latest" cannot be used: the Show, Dot and Spot
 +// lines share this one repository.
 +
 +// forkReleases is where the fork's releases are published.
@@ -107,26 +109,38 @@ index 00000000..421af5f9
 +const forkChannel = "aww-dot"
 diff --git a/echod/internal/update/fork_other.go b/echod/internal/update/fork_other.go
 new file mode 100644
-index 00000000..56c4b79b
+index 00000000..fcf21d4f
 --- /dev/null
 +++ b/echod/internal/update/fork_other.go
 @@ -0,0 +1,9 @@
-+//go:build spot || panel
++//go:build panel
 +
 +package update
 +
-+// The fork publishes nothing for these builds: they keep the upstream channels and key.
++// The fork publishes nothing for the panel build: it keeps the upstream channels and key.
 +
 +func forkURL(Channel) string { return "" }
 +
 +func verifyManifest(body, sig []byte) error { return verify(body, sig, releaseKey) }
+diff --git a/echod/internal/update/fork_spot.go b/echod/internal/update/fork_spot.go
+new file mode 100644
+index 00000000..082cf64b
+--- /dev/null
++++ b/echod/internal/update/fork_spot.go
+@@ -0,0 +1,6 @@
++//go:build spot
++
++package update
++
++// forkChannel is the rolling release the fork's Echo Spot builds are announced in (fork.go).
++const forkChannel = "aww-spot"
 diff --git a/echod/internal/update/fork_test.go b/echod/internal/update/fork_test.go
 new file mode 100644
-index 00000000..6734d4ce
+index 00000000..e4edd19a
 --- /dev/null
 +++ b/echod/internal/update/fork_test.go
 @@ -0,0 +1,41 @@
-+//go:build !spot && !panel
++//go:build !panel
 +
 +package update
 +

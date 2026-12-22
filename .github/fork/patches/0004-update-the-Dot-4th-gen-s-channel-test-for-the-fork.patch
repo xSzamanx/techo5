@@ -1,0 +1,33 @@
+From f941f73a3ae1652f1be57fa283e2028b93b1b749 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=C5=81ukasz=20Szuman?= <lukasz.szuman@gmail.com>
+Date: Tue, 15 Dec 2026 14:38:52 +0100
+Subject: [PATCH] update: the Dot 4th gen's channel test, for the fork
+
+Upstream's TestBrownieTakesOnlyItsOwnAssets wants the Dot 4th gen's stable
+channel in techo5-dot's releases. In this fork it reads the fork's Dot channel,
+as the other Dots do (0001, fork_dot.go), and the test says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ echod/internal/update/arch_brownie_test.go | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/echod/internal/update/arch_brownie_test.go b/echod/internal/update/arch_brownie_test.go
+index ab091066..8146c39d 100644
+--- a/echod/internal/update/arch_brownie_test.go
++++ b/echod/internal/update/arch_brownie_test.go
+@@ -34,8 +34,9 @@ func TestBrownieTakesOnlyItsOwnAssets(t *testing.T) {
+ 	if !Published() {
+ 		t.Fatal("brownie build reports Published() == false")
+ 	}
+-	if got := Stable.URL(); !strings.Contains(got, "/techo5-dot/releases/") {
+-		t.Errorf("brownie stable channel URL is %q, want techo5-dot releases", got)
++	// This fork: the Dot 4th gen reads the fork's Dot channel, as the other Dots do (fork_dot.go).
++	if got, want := Stable.URL(), forkReleases+"/download/"+forkChannel+"/manifest.json"; got != want {
++		t.Errorf("brownie stable channel URL is %q, want the fork's Dot channel %q", got, want)
+ 	}
+ 
+ 	bin := func(key, hexChar string) Binary {
+-- 
+2.56.0.windows.4
+
